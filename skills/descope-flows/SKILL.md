@@ -237,6 +237,13 @@ object.
  {"key": "address", "type": "object", "value": [{"key": "city", "type": "context", "value": "form.city"}]}]
 ```
 
+A Generic HTTP step is the exception: its `payload` row is `"type": "string"` with the JSON body as one string, the
+way the Console writes it. Rows there run, but the Console's flow editor can't open the step.
+
+```json
+{"key": "payload", "type": "string", "value": "{\"email\": \"{{form.email}}\", \"plan\": \"pro\"}"}
+```
+
 ### Conditions
 
 Conditions are tried in order; the first that holds takes the rule with its `interactionId`. `ELSE` always holds,
