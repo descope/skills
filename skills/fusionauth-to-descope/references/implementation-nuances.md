@@ -241,7 +241,7 @@ Verify each join column against the schema before running. The script then:
 - Maps tenants per the triage decision. Auto-merges same-email users only when every record has `verified = true`, the same `active` status, and no lock or login-blocking user action; writes unverified or conflicting duplicates to a manual-resolution file instead of importing them (SKILL.md Step 4 → *Email Uniqueness Across Tenants*).
 - Maps each hash through the table in [Password hash mapping](#password-hash-mapping). Unsupported schemes: no `hashedPassword`, set `freshlyMigrated: true`.
 - Sets `customAttributes.fusionauthId` to the FusionAuth user UUID, plus one attribute per migrated `user.data` field. For a merged user, also records every source `(tenantId, fusionauthUserId)` pair in a mapping file next to the import, because one attribute holds only one UUID.
-- Imports `active = false` users as disabled.
+- Imports `active = false` users as disabled, and also disables users with an unexpired login-blocking user action (the lock query in the export recipe). A temporary block does not expire in Descope, so note its `expiry` and re-enable the user after it passes.
 
 Before the first run: **pre-define every custom attribute in the Descope Console.** Descope rejects
 custom attributes that are not in the project schema, and values must match the declared type (send
@@ -267,7 +267,8 @@ Pick one approach and put it in the plan:
    was imported, keyed on every source `(tenantId, fusionauthUserId)` pair, not one `fusionauthId` per
    user. Reconcile each tenant membership and its roles on its own: a deleted or deactivated source
    record removes only its tenant's membership, and the Descope user is deleted only when every source
-   record is gone. Sync `active` status, replace roles and memberships with the current set (removing
+   record is gone. Sync `active` status and re-run the lock query, so a pair that gained a login-blocking
+   user action after the export loses access. Replace roles and memberships with the current set (removing
    revoked ones), and update credentials that changed.
 2. **Freeze.** Stop every write in FusionAuth (sign-ups and admin changes) between the final export
    and the switch, so the export *is* the final state. A sign-up freeze alone is not enough.

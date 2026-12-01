@@ -1419,7 +1419,7 @@ in Descope in dependency order: **tenants → permissions → roles → users**.
 - Map each scheme to Descope's format (see the table in `references/implementation-nuances.md` → *Password hash mapping*). Skip `hashedPassword` for schemes with no Descope equivalent and set `freshlyMigrated` instead.
 - Build each user's roles from **registrations** for the Application(s) being migrated (`user_registrations` + `user_registrations_application_roles`) **plus** roles granted through **groups** (`group_members` + `group_application_roles`) — group roles count only for Applications the user is registered for.
 - Map FusionAuth tenants per the triage decision. For B2B tenant → Descope tenant, auto-merge same-email users only when every record is verified, has the same `active` status, and none is locked or blocked by a user action, giving the merged user one membership per tenant. Record every source `(tenantId, fusionauthUserId)` pair for the merged user so reconciliation can track each membership. Write unverified or conflicting duplicates to a manual-resolution list instead of importing them (Step 4 → *Email Uniqueness Across Tenants*).
-- Import inactive (`active = false`) users as disabled; skip phone numbers that aren't E.164; set `verifiedEmail` from FusionAuth's `verified` flag.
+- Import inactive (`active = false`) users, and users with an unexpired login-blocking user action, as disabled; skip phone numbers that aren't E.164; set `verifiedEmail` from FusionAuth's `verified` flag.
 - Include the TOTP `seed` (base32) for users with an authenticator method, once the export's secret encoding is confirmed.
 - Use `createdTime` to preserve `insert_instant` where the batch endpoint supports it.
 
