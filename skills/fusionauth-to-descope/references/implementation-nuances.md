@@ -209,6 +209,13 @@ SELECT u.id, u.tenants_id, u.active, u.first_name, u.middle_name, u.last_name, u
        i.encryption_scheme, i.password, i.salt, i.factor
 FROM identities i
 JOIN users u ON u.id = i.users_id;
+
+-- Lock and user-action state (users with an unexpired action that prevents login)
+SELECT ual.actionee_users_id, ua.name, ual.expiry
+FROM user_action_logs ual
+JOIN user_actions ua ON ua.id = ual.user_actions_id
+WHERE ua.prevent_login = true
+  AND (ual.expiry IS NULL OR ual.expiry > <now in epoch ms>);
 ```
 
 Role assignments — registration roles, then group roles that apply because the user is registered:
@@ -231,9 +238,9 @@ Verify each join column against the schema before running. The script then:
 
 - Filters to the Application(s) being migrated, and to users registered for them (unless the team decided otherwise).
 - Unions registration roles and group roles per user, dropping group roles for unregistered applications, then maps each role name through the agreed rename table (for cross-application collisions).
-- Maps tenants per the triage decision. Auto-merges same-email users only when every record has `verified = true` and the same `active` status; writes unverified or conflicting duplicates to a manual-resolution file instead of importing them (SKILL.md Step 4 → *Email Uniqueness Across Tenants*).
+- Maps tenants per the triage decision. Auto-merges same-email users only when every record has `verified = true`, the same `active` status, and no lock or login-blocking user action; writes unverified or conflicting duplicates to a manual-resolution file instead of importing them (SKILL.md Step 4 → *Email Uniqueness Across Tenants*).
 - Maps each hash through the table in [Password hash mapping](#password-hash-mapping). Unsupported schemes: no `hashedPassword`, set `freshlyMigrated: true`.
-- Sets `customAttributes.fusionauthId` to the FusionAuth user UUID, plus one attribute per migrated `user.data` field.
+- Sets `customAttributes.fusionauthId` to the FusionAuth user UUID, plus one attribute per migrated `user.data` field. For a merged user, also records every source `(tenantId, fusionauthUserId)` pair in a mapping file next to the import, because one attribute holds only one UUID.
 - Imports `active = false` users as disabled.
 
 Before the first run: **pre-define every custom attribute in the Descope Console.** Descope rejects
@@ -257,8 +264,10 @@ FusionAuth already took away:
 Pick one approach and put it in the plan:
 
 1. **Full diff (recommended).** Re-run the export right before the switch and compare it with what
-   was imported, keyed on `fusionauthId`. Delete users missing from FusionAuth, sync each user's
-   `active` status, replace each user's roles and tenant memberships with the current set (removing
+   was imported, keyed on every source `(tenantId, fusionauthUserId)` pair, not one `fusionauthId` per
+   user. Reconcile each tenant membership and its roles on its own: a deleted or deactivated source
+   record removes only its tenant's membership, and the Descope user is deleted only when every source
+   record is gone. Sync `active` status, replace roles and memberships with the current set (removing
    revoked ones), and update credentials that changed.
 2. **Freeze.** Stop every write in FusionAuth (sign-ups and admin changes) between the final export
    and the switch, so the export *is* the final state. A sign-up freeze alone is not enough.
@@ -289,7 +298,7 @@ code explicitly:
 | **202** | Password correct, user not registered for the application | Deny |
 | **203** | Password correct, password change required | Password reset branch; don't store the old password |
 | **212** / **213** | Password correct, email / registration not verified | Verification step (OTP or magic link) before storing the password or issuing a session |
-| **242** | Password correct, two-factor required | Descope MFA step before storing the password or issuing a session; deny if it can't complete |
+| **242** | Password correct, two-factor required | Proceed only after the user proves the factor enrolled in FusionAuth: verify the imported TOTP seed, or complete `POST /api/two-factor/login` with the returned `twoFactorId` and get a 200. Never enroll a new factor here. Otherwise deny, or route these users to Path 3 |
 | **404** | Unknown user or wrong password | Deny |
 | **409** / **410** / **423** | Blocked by a user action / expired / locked | Deny |
 | Any other code, timeout, or 5xx | Unknown | Deny |
@@ -380,7 +389,7 @@ that set a cleartext `password` are capped at 100 users; `hashedPassword` batche
 
 #### Data-quality issues to expect
 
-- **Same email in several tenants.** Separate users in FusionAuth; one user in Descope if tenants become Descope tenants. Auto-merge only verified records with the same `active` status; unverified or conflicting duplicates go to manual resolution.
+- **Same email in several tenants.** Separate users in FusionAuth; one user in Descope if tenants become Descope tenants. Auto-merge only verified records with the same `active` status and no lock or login-blocking user action; unverified or conflicting duplicates go to manual resolution.
 - **Mixed hash schemes.** Tenants can change the default scheme, and `modifyEncryptionSchemeOnLogin` (off by default) re-hashes only users who sign in. Expect several schemes and factors in one database.
 - **Users registered for nothing.** They authenticate in FusionAuth but get no roles. Decide whether to import them.
 - **Username-only users.** No email; `loginId` must be the username.

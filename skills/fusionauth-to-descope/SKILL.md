@@ -101,8 +101,8 @@ Kickstart, or with the FusionAuth Terraform provider. Ask for them, export them,
   a plan, and give those users a JIT or reset path.
 - **Do not merge same-email users from different FusionAuth tenants silently.** They are separate
   users with separate passwords in FusionAuth and become one Descope user if the tenants become
-  Descope tenants. Auto-merge only when every record is verified and has the same `active` status;
-  send the rest to manual resolution (Step 4 → *Email Uniqueness Across Tenants*). An unverified
+  Descope tenants. Auto-merge only when every record is verified, has the same `active` status, and none is
+  locked or blocked by a user action; send the rest to manual resolution (Step 4 → *Email Uniqueness Across Tenants*). An unverified
   record winning a merge is an account takeover.
 - **Do not port app-built admin screens as-is.** Code that lists, invites, or assigns roles through a
   FusionAuth API key becomes a server endpoint with a Descope Management Key, or a Widget. A Descope
@@ -329,7 +329,7 @@ Step 0 answers (e.g., skip user migration planning if they said they're starting
   4. **JIT-only via FusionAuth as a custom OIDC provider** — users sign in through FusionAuth's hosted login (MFA included) and are provisioned into Descope from the ID token. Good when moving to passwordless anyway.
 
   Any option that uses JIT keeps FusionAuth running for a transition period. Ask how long the user can keep it on, and recommend at least a few months when passwords matter. See `references/implementation-nuances.md` → **Migrating users and tenants**.
-* **Does the same email exist in more than one FusionAuth tenant?** If those tenants become Descope tenants in one project, those records merge into one Descope user. Auto-merge only when every record has a verified email and the same `active` status, picking the password, name, and TOTP seed from one record (usually the most recent `last_login_instant`). Send unverified or conflicting duplicates to manual resolution, or keep those tenants as separate Projects (Step 4 → *Email Uniqueness Across Tenants* explains why). Run the duplicate-count query in the export recipe before estimating, and tell affected users which password still works.
+* **Does the same email exist in more than one FusionAuth tenant?** If those tenants become Descope tenants in one project, those records merge into one Descope user. Auto-merge only when every record has a verified email, the same `active` status, and no lock or login-blocking user action, picking the password, name, and TOTP seed from one record (usually the most recent `last_login_instant`). Send unverified or conflicting duplicates to manual resolution, or keep those tenants as separate Projects (Step 4 → *Email Uniqueness Across Tenants* explains why). Run the duplicate-count query in the export recipe before estimating, and tell affected users which password still works.
 * **Which identifier do users sign in with?** Email, username, or both. Descope takes one `loginId` plus additional login IDs; users with both need a rule for which is primary.
 * Is `user.data` (free-form JSON) in use? Each field the app reads becomes a Descope custom attribute, defined in the Console first. Registration-level `data` needs a decision too.
 * Are **TOTP authenticators** enrolled? Descope's import accepts a base32 TOTP `seed`, so authenticator-app MFA can carry over if the secret is in the export — confirm the secret's encoding in the export before promising it. **Passkeys, email MFA, and SMS MFA enrollments do not carry over**; users re-enroll.
@@ -661,7 +661,8 @@ Format each as a named callout:
 > environment tenants are mapped to Descope tenants by mistake, dev and prod users end up in one
 > project.
 > **Action:** Record what each FusionAuth tenant becomes in the plan. Auto-merge duplicate emails only
-> when every record is verified and has the same `active` status, and send the rest to manual
+> when every record is verified, has the same `active` status, and none is locked or blocked by a
+> user action, and send the rest to manual
 > resolution — merging an unverified record can hand one person's account to another.
 
 > **Consideration: roles were per application; Descope roles are per project**
@@ -1417,7 +1418,7 @@ in Descope in dependency order: **tenants → permissions → roles → users**.
 - Read the hash from the **`identities`** table (current schema), joined to `users`, per user — each row has its own `encryption_scheme`, `factor`, `salt`, and `password`.
 - Map each scheme to Descope's format (see the table in `references/implementation-nuances.md` → *Password hash mapping*). Skip `hashedPassword` for schemes with no Descope equivalent and set `freshlyMigrated` instead.
 - Build each user's roles from **registrations** for the Application(s) being migrated (`user_registrations` + `user_registrations_application_roles`) **plus** roles granted through **groups** (`group_members` + `group_application_roles`) — group roles count only for Applications the user is registered for.
-- Map FusionAuth tenants per the triage decision. For B2B tenant → Descope tenant, auto-merge same-email users only when every record is verified and has the same `active` status, giving the merged user one membership per tenant. Write unverified or conflicting duplicates to a manual-resolution list instead of importing them (Step 4 → *Email Uniqueness Across Tenants*).
+- Map FusionAuth tenants per the triage decision. For B2B tenant → Descope tenant, auto-merge same-email users only when every record is verified, has the same `active` status, and none is locked or blocked by a user action, giving the merged user one membership per tenant. Record every source `(tenantId, fusionauthUserId)` pair for the merged user so reconciliation can track each membership. Write unverified or conflicting duplicates to a manual-resolution list instead of importing them (Step 4 → *Email Uniqueness Across Tenants*).
 - Import inactive (`active = false`) users as disabled; skip phone numbers that aren't E.164; set `verifiedEmail` from FusionAuth's `verified` flag.
 - Include the TOTP `seed` (base32) for users with an authenticator method, once the export's secret encoding is confirmed.
 - Use `createdTime` to preserve `insert_instant` where the batch endpoint supports it.
@@ -1441,7 +1442,7 @@ gone for good, so never treat those codes as success:
 | **202** (not registered for the application) | Deny |
 | **203** (password change required) | Password reset branch; don't store the old password |
 | **212** (email not verified), **213** (registration not verified) | Verification step (OTP or magic link) before storing the password or issuing a session |
-| **242** (two-factor required) | Descope MFA step before storing the password or issuing a session; deny if it can't complete |
+| **242** (two-factor required) | Only proceed after the user proves the factor enrolled in FusionAuth: verify the TOTP seed imported from FusionAuth, or complete FusionAuth's challenge (`POST /api/two-factor/login` with the returned `twoFactorId`) and get a 200. Never let the user enroll a new factor in this branch. Otherwise deny, or send these users through Path 3, where FusionAuth's hosted login runs the MFA |
 | **404** (unknown user or wrong password), **409**, **410**, **423**, any other code, timeouts, 5xx | Deny |
 
 For users already imported (`freshlyMigrated`), the Flow signs them in with OTP or magic link and
@@ -1757,7 +1758,8 @@ anyone may have registered `jane@acme.com` in tenant B without proving they own 
 unverified record in B wins the merge, its password, MFA, and roles become Jane's merged identity, and
 whoever created it can take over her account. Use this rule:
 
-- **Auto-merge only when every source record has `verified = true` and the same `active` status.**
+- **Auto-merge only when every source record has `verified = true`, the same `active` status, and no
+  lock or login-blocking user action.**
   Then pick the password, profile, and TOTP seed from one record (most recent `last_login_instant` is
   the usual default), and give the merged user one membership per tenant, each with that tenant's
   roles.
@@ -2039,7 +2041,7 @@ remaining, and behavioral differences that matter before production.
 
 1. **What was migrated** — a table mapping each FusionAuth concept to its Descope replacement (tenants, applications, roles, groups, lambdas, IdPs, webhooks)
 2. **Behavioral differences and open questions** — numbered list of significant differences. For each item: FusionAuth behavior, Descope behavior, action required. At minimum cover claim shape, `sub` change, cookies, logout, audience validation, role-change propagation, tenant merge results, users on unsupported hash schemes, MFA re-enrollment, and anything with no equivalent (registrations, families, consents, per-tenant issuers)
-3. **Pre-deploy checklist** — actionable checkbox items for everything that must happen before the migrated app can run. Prominently include all Console setup tasks (project, Flow, JWT Template, Approved Domains, tenants, roles, custom attributes, SSO/SCIM, social provider credentials), the production import plus delta import, the SCIM re-point, the JIT transition length (if any), FusionAuth decommission (server, database, search, Kickstart, Terraform), and **deleting the database export**. These are the things easiest to forget because the code compiles without them.
+3. **Pre-deploy checklist** — actionable checkbox items for everything that must happen before the migrated app can run. Prominently include all Console setup tasks (project, Flow, JWT Template, Approved Domains, tenants, roles, custom attributes, SSO/SCIM, social provider credentials), the production import plus final reconciliation (full diff or write freeze), the SCIM re-point, the JIT transition length (if any), FusionAuth decommission (server, database, search, Kickstart, Terraform), and **deleting the database export**. These are the things easiest to forget because the code compiles without them.
 4. **Post-cutover improvements** — things deliberately not done during the migration (passkeys, adaptive MFA, Widgets for app-built screens that were ported as-is)
 
 ---
