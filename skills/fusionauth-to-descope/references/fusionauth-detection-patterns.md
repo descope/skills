@@ -84,7 +84,8 @@ Look hardest at `HS256` and `jwt.verify(token, <secret>)`. FusionAuth installs s
 Kickstart (or before 1.50.0) sign tokens with an HMAC key by default, and HMAC keys never appear in
 JWKS — so those backends validate with a shared secret and will reject every Descope token without a
 clear error. Also note any `aud` / `applicationId` check: FusionAuth puts the Application (client) ID
-in `aud`, and Descope session tokens have no `aud` by default.
+in `aud`. Descope SDK session tokens have no `aud` by default, while Federated OIDC App tokens do —
+keep the check either way (SKILL.md Step 4 → *Audience Validation Is Opt-In*).
 
 ```bash
 # 5. Environment variables and configuration files

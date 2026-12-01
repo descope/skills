@@ -101,7 +101,9 @@ Kickstart, or with the FusionAuth Terraform provider. Ask for them, export them,
   a plan, and give those users a JIT or reset path.
 - **Do not merge same-email users from different FusionAuth tenants silently.** They are separate
   users with separate passwords in FusionAuth and become one Descope user if the tenants become
-  Descope tenants. Get an explicit rule.
+  Descope tenants. Auto-merge only when every record is verified and has the same `active` status;
+  send the rest to manual resolution (Step 4 → *Email Uniqueness Across Tenants*). An unverified
+  record winning a merge is an account takeover.
 - **Do not port app-built admin screens as-is.** Code that lists, invites, or assigns roles through a
   FusionAuth API key becomes a server endpoint with a Descope Management Key, or a Widget. A Descope
   Management Key never ships to a client.
@@ -327,7 +329,7 @@ Step 0 answers (e.g., skip user migration planning if they said they're starting
   4. **JIT-only via FusionAuth as a custom OIDC provider** — users sign in through FusionAuth's hosted login (MFA included) and are provisioned into Descope from the ID token. Good when moving to passwordless anyway.
 
   Any option that uses JIT keeps FusionAuth running for a transition period. Ask how long the user can keep it on, and recommend at least a few months when passwords matter. See `references/implementation-nuances.md` → **Migrating users and tenants**.
-* **Does the same email exist in more than one FusionAuth tenant?** If those tenants become Descope tenants in one project, those records merge into one Descope user. Decide which record's password, name, and verification status win (usually the most recent `last_login_instant`), and tell affected users. Run the duplicate-count query in the export recipe before estimating.
+* **Does the same email exist in more than one FusionAuth tenant?** If those tenants become Descope tenants in one project, those records merge into one Descope user. Auto-merge only when every record has a verified email and the same `active` status, picking the password, name, and TOTP seed from one record (usually the most recent `last_login_instant`). Send unverified or conflicting duplicates to manual resolution, or keep those tenants as separate Projects (Step 4 → *Email Uniqueness Across Tenants* explains why). Run the duplicate-count query in the export recipe before estimating, and tell affected users which password still works.
 * **Which identifier do users sign in with?** Email, username, or both. Descope takes one `loginId` plus additional login IDs; users with both need a rule for which is primary.
 * Is `user.data` (free-form JSON) in use? Each field the app reads becomes a Descope custom attribute, defined in the Console first. Registration-level `data` needs a decision too.
 * Are **TOTP authenticators** enrolled? Descope's import accepts a base32 TOTP `seed`, so authenticator-app MFA can carry over if the secret is in the export — confirm the secret's encoding in the export before promising it. **Passkeys, email MFA, and SMS MFA enrollments do not carry over**; users re-enroll.
@@ -595,8 +597,8 @@ Diff table with plain-English notes for each removal and addition:
 | Remove                              | Add                              | Why                                                                                                                                 |
 | ----------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `FUSIONAUTH_URL` / `FUSIONAUTH_ISSUER` / `FUSIONAUTH_SERVER_URL` | *(none)* | FusionAuth's host and issuer. Descope SDKs resolve the endpoint from the Project ID; a custom domain is set in the SDK only if configured. |
-| `FUSIONAUTH_CLIENT_ID` / `FUSIONAUTH_APPLICATION_ID` | `DESCOPE_PROJECT_ID` | The FusionAuth Application ID doubled as the OAuth client ID. Descope uses the Project ID. |
-| `FUSIONAUTH_CLIENT_SECRET` | *(none)*, or a Descope Access Key / Inbound App secret | Needed only if the app keeps a confidential OIDC client (generic OIDC library, `next-auth`). |
+| `FUSIONAUTH_CLIENT_ID` / `FUSIONAUTH_APPLICATION_ID` | `DESCOPE_PROJECT_ID` (Descope SDK), or the Federated App's Client ID (OIDC library kept) | The FusionAuth Application ID doubled as the OAuth client ID. With the Descope SDK, the Project ID takes its place. An app that keeps its OIDC library (`next-auth`, Spring, ASP.NET) uses the Federated OIDC App's own Client ID — **not** the Project ID. |
+| `FUSIONAUTH_CLIENT_SECRET` | *(none)*, or the Federated App's Client Secret | Only for a server-side app that keeps its OIDC library (a Confidential Federated OIDC App). SPAs and mobile apps use a Public app with PKCE and no secret. |
 | `FUSIONAUTH_API_KEY` | `DESCOPE_MANAGEMENT_KEY` | Used for Management API calls. Needed only if the app does server-side user/tenant/role administration. |
 | `FUSIONAUTH_TENANT_ID` | *(none)* or a Descope tenant ID | Only if the code scopes requests to one tenant. |
 | `AUTH_FUSIONAUTH_*` (Auth.js) | `AUTH_DESCOPE_*` or none | Depends on whether `next-auth` stays (see Step 2 → Next.js). |
@@ -631,12 +633,12 @@ export/import script (Step 3 → User & Tenant Data has the queries, endpoints, 
 - Define the custom attributes the script will set (`fusionauthId`, `freshlyMigrated`, and `user.data` fields) in the Descope Console before the first run
 - Create tenants, permissions, and roles in Descope (in that order) before users
 - Write the script with a dry-run mode, and run it against a Descope **dev** project first
-- Sign in as at least one imported user per hash scheme with their real password before going further
+- Sign in as a test user per hash scheme, created in FusionAuth with a known password, before going further (never a real user's password)
 - Decide whether to copy SAML/OIDC Identity Provider settings into Descope tenant SSO, and list the IdP entity IDs and certificates to fill in
 - Re-point SCIM at Descope (if SCIM is in use)
 - Run against staging, then production
 - If JIT is in use: add the Generic HTTP Connector to the sign-in Flow for `freshlyMigrated` and brand-new users, keep FusionAuth running for the chosen transition, then turn it off and send remaining `freshlyMigrated` users to reset or passwordless
-- Run a final delta import of users created or changed in FusionAuth after the export (by `insert_instant` / `last_update_instant`), or freeze sign-ups during the switch
+- Reconcile everything that changed in FusionAuth after the export — new and updated users, **and** deletions, deactivations, and removed roles or registrations — with a full diff against what was imported, or freeze all FusionAuth writes (sign-ups and admin changes) between the final export and the switch. A filter on `insert_instant` / `last_update_instant` alone misses removals (see `references/implementation-nuances.md` → *Final reconciliation at cutover*)
 
 ---
 
@@ -658,8 +660,9 @@ Format each as a named callout:
 > customer tenants become Descope tenants, the same email in two tenants becomes one Descope user. If
 > environment tenants are mapped to Descope tenants by mistake, dev and prod users end up in one
 > project.
-> **Action:** Record what each FusionAuth tenant becomes in the plan, and agree the merge rule for
-> duplicate emails before writing the import.
+> **Action:** Record what each FusionAuth tenant becomes in the plan. Auto-merge duplicate emails only
+> when every record is verified and has the same `active` status, and send the rest to manual
+> resolution — merging an unverified record can hand one person's account to another.
 
 > **Consideration: roles were per application; Descope roles are per project**
 > Two FusionAuth Applications can both define `admin` with different meanings. Importing both as one
@@ -740,7 +743,7 @@ Run against dev/staging first. Do not run against production until Phase 4 passe
 
 **Phase 5 — Production Cutover**
 
-- Run the production import, then a delta import of users changed since the export
+- Run the production import, then reconcile against FusionAuth's final state: add new users, delete removed ones, and sync `active` status, roles, and tenant memberships (or freeze all FusionAuth writes from the final export to the switch)
 - Switch the app to Descope in one step
 - Re-point SCIM and any OIDC/SAML relying parties that used FusionAuth as their IdP
 - Keep FusionAuth read-only (or live behind the JIT connector) for the agreed transition, then decommission the server, database, and search cluster — and delete the export
@@ -962,20 +965,33 @@ How does the app sign in with FusionAuth today?
 │       (<AuthProvider projectId oidcConfig> + sdk.oidc.loginWithRedirect())
 │     → or, if they want in-page login: embedded <Descope flowId="..."/>
 ├── Generic OIDC library (next-auth, openid-client, Spring, ASP.NET, authlib, AppAuth)
-│     Keep the library  → repoint it at Descope as the OIDC provider (Federated OIDC App):
-│                          issuer https://api.descope.com/<ProjectID>, client_id = Project ID,
-│                          client_secret = a Descope Access Key
+│     Keep the library  → repoint it at Descope as the OIDC provider (Federated OIDC App),
+│                          issuer https://api.descope.com/<ProjectID>:
+│                          server-side app  → Confidential: the app's own Client ID + Client Secret
+│                          SPA / mobile app → Public: the app's Client ID + PKCE, no secret
 │     Adopt Descope SDK → Descope-hosted login (oidcConfig) or embedded Flow, plus SDK session validation
 ├── Custom login form posting to /api/login
 │     → embedded <Descope flowId="..."/> (recommended), or the SDK's password API if the
 │       form must stay exactly as is (consider Bring Your Own Screen first)
 └── Mobile (AppAuth / FusionAuth Swift or Android SDK)
-      → Descope Flow through the native SDK, or keep AppAuth pointed at Descope's OIDC endpoints
+      → Descope Flow through the native SDK, or keep AppAuth pointed at a Public
+        Federated OIDC App (PKCE, no secret)
 ```
 
 **Keeping the OIDC library** is the smallest code change for generic-OIDC apps: the redirect
 round-trip, callback route, and session handling stay; only the issuer, client ID, secret, and claim
-reads change. Verify the current Federated App setup and endpoints with the MCP
+reads change. Pick the Federated OIDC App's client type by where the client runs:
+
+- **Confidential** for server-side apps (`next-auth`, Spring, ASP.NET, `openid-client` on a server):
+  use the app's own **Client ID** and **Client Secret** from its application page, and keep the
+  secret in the server's secret store.
+- **Public** for SPAs and mobile apps (AppAuth, `oidc-client-ts`, `flutter_appauth`,
+  `react-native-app-auth`): use the app's **Client ID** with Authorization Code + PKCE and no secret.
+  A client secret in a browser bundle or mobile binary can be extracted by anyone.
+
+The client ID is the Federated App's Client ID, not the Project ID. Don't use the **Access Key
+(legacy)** mode, where the Project ID is the client ID and an Access Key is the secret. Verify the
+current Federated App setup and endpoints with the MCP
 ([OIDC Federated Applications](https://docs.descope.com/identity-federation/applications/oidc-apps)).
 If the app's frontend calls its own API with scoped access tokens, use an Inbound App and Resource
 instead. The trade-off: the app does not get Descope's client SDK helpers (`useSession`, Widgets) for
@@ -1066,7 +1082,7 @@ them.
 | `DESCOPE_PROJECT_ID`             | Console → Project Settings          | All server-side SDKs                        |
 | `NEXT_PUBLIC_DESCOPE_PROJECT_ID` | Same value as above                 | Next.js `AuthProvider` (client-side)        |
 | `DESCOPE_MANAGEMENT_KEY`         | Console → Company Settings → Management Keys | Management SDK, user import, SSO/SCIM |
-| *(OIDC library kept)* client secret | Console → Access Keys, or the Inbound App | The app's OIDC client configuration |
+| *(OIDC library kept)* client ID and secret | Console → Applications → the Federated OIDC App (Confidential) | A server-side app's OIDC client configuration; Public apps (SPA, mobile) use the Client ID only, with PKCE |
 
 
 ### 10. Consider Widgets for management UI
@@ -1142,7 +1158,7 @@ When a new framework is added to the file, add it to this list.
 - `useDpop` / `dpopFetch` → normal `fetch` with the Descope session token in `Authorization: Bearer`, or rely on the `DS` cookie for same-site APIs
 - Hosted Backend routes in the app's own server (`/app/login`, `/app/callback`, `/app/refresh`, `/app/me`, `/app/logout`, e.g. from `fusionauth-javascript-sdk-express`) → removed
 - Backend reads of the `app.at` cookie or `Authorization: Bearer` + JWKS / HMAC verification → Descope `validateSession()` on the `DS` cookie (or Bearer token)
-- `claims.roles.includes(...)` → the SDK's role validation helpers; `claims.applicationId` / `aud` checks → removed, or a JWT Template `aud` claim plus `audience` validation
+- `claims.roles.includes(...)` → the SDK's role validation helpers; `aud` checks → kept: point them at the `aud` a Federated OIDC App's tokens carry, or (Descope SDK session tokens) add `aud` via JWT Template and pass `audience` to validation; `claims.applicationId` reads → removed, or a JWT Template claim
 - `FusionAuthClient` admin calls (`createUser`, `register`, `updateRegistration`, `searchUsersByQuery`, `createGroupMembers`, `createIdentityProvider`, …) → Descope Management SDK calls behind server endpoints, or a Widget
 - `client.login({ loginId, password, applicationId })` from a custom form → embedded Flow (recommended), or the Descope SDK's password sign-in
 - **App code that let the browser hit admin endpoints through a proxy** — some apps expose thin routes that forward to `FusionAuthClient` with the API key. Audit each one: a Descope Management Key gets the same server-only treatment, and many of these routes are better replaced by a Widget acting as the logged-in user.
@@ -1175,7 +1191,7 @@ When a new framework is added to the file, add it to this list.
 
 Ask which way first — it is the biggest fork for Next.js:
 
-- **Keep `next-auth`** (smallest change): replace the FusionAuth provider in `[...nextauth]` with a generic OIDC provider (or a Descope provider, if the installed Auth.js version ships one — check `node_modules`) pointed at `https://api.descope.com/<ProjectID>`, with the Project ID as client ID and a Descope Access Key as the secret. `getServerSession()` / `auth()` / `useSession()` from `next-auth` stay. Update the `jwt` and `session` callbacks, which usually copy `roles` and `tid` off the FusionAuth token. Sessions still live in the `next-auth` cookie, not `DS`.
+- **Keep `next-auth`** (smallest change): replace the FusionAuth provider in `[...nextauth]` with a generic OIDC provider (or a Descope provider, if the installed Auth.js version ships one — check `node_modules`) pointed at `https://api.descope.com/<ProjectID>`, using a **Confidential** Federated OIDC App's own Client ID and Client Secret (not the Project ID, and not the legacy Access Key mode). `getServerSession()` / `auth()` / `useSession()` from `next-auth` stay. Update the `jwt` and `session` callbacks, which usually copy `roles` and `tid` off the FusionAuth token. Sessions still live in the `next-auth` cookie, not `DS`.
 - **Adopt `@descope/nextjs-sdk`**: `SessionProvider` from `next-auth/react` → Descope `AuthProvider` (needs `NEXT_PUBLIC_` Project ID); `getServerSession(authOptions)` / `auth()` → `session()` from `@descope/nextjs-sdk/server`; `withAuth` / `middleware.ts` from `next-auth` → Descope `authMiddleware(options)`; `signIn('fusionauth')` → hosted login or an embedded Flow page; `signOut()` → Descope logout. Remove `NEXTAUTH_SECRET` / `AUTH_SECRET` and the `[...nextauth]` route.
 - **Exclude API routes from Descope's middleware matcher.** Descope's documented matcher includes `/(api|trpc)(.*)`; an unauthenticated `fetch()` to a matched API route gets a 307 redirect to sign-in instead of a 401. Let route handlers validate `session()` and return their own 401.
 - **Client vs. server session access** — `session()` from `@descope/nextjs-sdk/server` is server-only; `useSession()`/`useUser()` from `@descope/nextjs-sdk/client` are client-only.
@@ -1206,7 +1222,7 @@ Ask which way first — it is the biggest fork for Next.js:
 
 *FusionAuth: `oidc-client-ts`, `@auth0/auth0-spa-js`-style PKCE helpers, or hand-rolled PKCE → Descope `@descope/web-js-sdk` + `@descope/web-component`, or keep the OIDC client pointed at Descope*
 
-- Keep the client: change `authority`, `client_id`, and scopes; verify the Descope issuer and discovery URL via the MCP
+- Keep the client: register a **Public** Federated OIDC App (Client ID + PKCE, no client secret — a secret in a browser bundle is public), then change `authority`, `client_id`, and scopes; verify the Descope issuer and discovery URL via the MCP
 - Or adopt `@descope/web-js-sdk` (`getSessionToken()`, `refresh()`, `logout()`) with `<descope-wc project-id flow-id>` for login
 
 ### Backend SDKs
@@ -1241,7 +1257,7 @@ Ask which way first — it is the biggest fork for Next.js:
 
 *FusionAuth: `io.fusionauth:fusionauth-java-client`, Spring Security OAuth2 → Descope `descope-java`, or Spring Security pointed at Descope*
 
-- Spring Boot apps usually configure `spring.security.oauth2.client.provider.fusionauth.issuer-uri` and/or `spring.security.oauth2.resourceserver.jwt.issuer-uri`. Keeping Spring Security is a config change: point `issuer-uri` at Descope, update the client registration, and change the role mapping (Spring's `JwtGrantedAuthoritiesConverter` reading `roles`; Descope nests tenant roles under `tenants`)
+- Spring Boot apps usually configure `spring.security.oauth2.client.provider.fusionauth.issuer-uri` and/or `spring.security.oauth2.resourceserver.jwt.issuer-uri`. Keeping Spring Security is a config change: point `issuer-uri` at Descope, update the client registration to a **Confidential** Federated OIDC App (its own Client ID and Client Secret), keep any audience validator pointed at the `aud` the Federated App's tokens carry, and change the role mapping (Spring's `JwtGrantedAuthoritiesConverter` reading `roles`; Descope nests tenant roles under `tenants`)
 - Or replace with `authenticationService.validateSessionWithToken(sessionToken)` from `descope-java`
 - `io.fusionauth.client.FusionAuthClient` admin calls → Descope Java management services
 - Verify against the [Descope Java SDK](https://github.com/descope/descope-java)
@@ -1250,7 +1266,7 @@ Ask which way first — it is the biggest fork for Next.js:
 
 *FusionAuth: `FusionAuth.Client`, ASP.NET `AddOpenIdConnect` / `AddJwtBearer` → Descope `descope-dotnet`, or ASP.NET pointed at Descope*
 
-- `options.Authority = "https://auth.example.com"` (FusionAuth) with `options.Audience = "<application id>"` → Descope's issuer; drop `Audience` unless a JWT Template adds `aud`
+- `options.Authority = "https://auth.example.com"` (FusionAuth) with `options.Audience = "<application id>"` → Descope's issuer, with a **Confidential** Federated OIDC App's own Client ID and Client Secret for `AddOpenIdConnect`. Keep `Audience`, pointed at the `aud` the Federated App's tokens carry (decode one to confirm; usually its Client ID). Drop it only if no other app shares the Descope project
 - `RoleClaimType = "roles"` → Descope's role claim shape (top-level for project roles, under `tenants` for tenant roles)
 - `FusionAuthSyncClient` / `FusionAuthClient` admin calls → Descope .NET management APIs
 - Verify against the [Descope .NET SDK](https://github.com/descope/descope-dotnet)
@@ -1269,7 +1285,7 @@ Ask which way first — it is the biggest fork for Next.js:
 *FusionAuth: `fusionauth-swift-sdk` (`AuthorizationManager`) or AppAuth-iOS → Descope `descope-swift`*
 
 - `AuthorizationManager.instance.initialize(...)` and its login/logout/refresh calls → Descope Swift SDK flows and session APIs
-- AppAuth configured with the FusionAuth issuer → keep and repoint at Descope's OIDC endpoints, or adopt the Descope SDK
+- AppAuth configured with the FusionAuth issuer → keep and repoint at a **Public** Federated OIDC App (Client ID + PKCE, no client secret in the app binary), or adopt the Descope SDK
 - Redirect URI schemes registered on the FusionAuth Application must be re-registered for Descope
 - Verify against the [Descope Swift SDK](https://github.com/descope/swift-sdk)
 
@@ -1285,7 +1301,7 @@ Ask which way first — it is the biggest fork for Next.js:
 
 *FusionAuth: `react-native-app-auth` / `flutter_appauth` → Descope `@descope/react-native-sdk` / `descope-flutter`*
 
-- FusionAuth has no React Native or Flutter SDK; its quickstarts use AppAuth wrappers. Repoint them at Descope's OIDC endpoints, or adopt the Descope SDK to run Flows natively
+- FusionAuth has no React Native or Flutter SDK; its quickstarts use AppAuth wrappers. Repoint them at a **Public** Federated OIDC App (Client ID + PKCE, no client secret), or adopt the Descope SDK to run Flows natively
 - Verify against the [Descope React Native SDK](https://github.com/descope/descope-react-native) / [Descope Flutter SDK](https://github.com/descope/descope-flutter)
 
 **After completing framework code changes:** Update `MIGRATION-STATE.md` — mark each
@@ -1401,7 +1417,7 @@ in Descope in dependency order: **tenants → permissions → roles → users**.
 - Read the hash from the **`identities`** table (current schema), joined to `users`, per user — each row has its own `encryption_scheme`, `factor`, `salt`, and `password`.
 - Map each scheme to Descope's format (see the table in `references/implementation-nuances.md` → *Password hash mapping*). Skip `hashedPassword` for schemes with no Descope equivalent and set `freshlyMigrated` instead.
 - Build each user's roles from **registrations** for the Application(s) being migrated (`user_registrations` + `user_registrations_application_roles`) **plus** roles granted through **groups** (`group_members` + `group_application_roles`) — group roles count only for Applications the user is registered for.
-- Map FusionAuth tenants per the triage decision. For B2B tenant → Descope tenant, merge same-email users by the agreed rule and give the merged user one membership per tenant.
+- Map FusionAuth tenants per the triage decision. For B2B tenant → Descope tenant, auto-merge same-email users only when every record is verified and has the same `active` status, giving the merged user one membership per tenant. Write unverified or conflicting duplicates to a manual-resolution list instead of importing them (Step 4 → *Email Uniqueness Across Tenants*).
 - Import inactive (`active = false`) users as disabled; skip phone numbers that aren't E.164; set `verifiedEmail` from FusionAuth's `verified` flag.
 - Include the TOTP `seed` (base32) for users with an authenticator method, once the export's secret encoding is confirmed.
 - Use `createdTime` to preserve `insert_instant` where the batch endpoint supports it.
@@ -1412,12 +1428,24 @@ email and password, a
 [Generic HTTP Connector](https://docs.descope.com/connectors/connector-configuration-guides/network/generic-http)
 calls FusionAuth's Login API (`POST {FUSIONAUTH_URL}/api/login` with `loginId`, `password`, and
 `applicationId`, authenticated with an API key limited to that endpoint), and on success the Flow
-creates or updates the Descope user and stores the password. Treat **200** as success; **202** (not
-registered for the application), **203** (password change required), **212** (email not verified),
-**213** (registration not verified), and **242** (MFA required) also mean the password was correct —
-decide per code whether to accept it. **404** means unknown user or wrong password. For users already
-imported (`freshlyMigrated`), the Flow signs them in with OTP or magic link and stores the password
-with **Update Password** (not Sign Up / Password), then clears the flag.
+creates or updates the Descope user and stores the password. The plaintext password goes over this
+call, so `FUSIONAUTH_URL` must be `https://`.
+
+**The connector fails closed: 200 is the only success.** Several other codes mean the password was
+correct but FusionAuth refused the sign-in on purpose. Once the Flow stores a password, the refusal is
+gone for good, so never treat those codes as success:
+
+| FusionAuth response | Flow branch |
+| --- | --- |
+| **200** | Success: store the password and issue the Descope session |
+| **202** (not registered for the application) | Deny |
+| **203** (password change required) | Password reset branch; don't store the old password |
+| **212** (email not verified), **213** (registration not verified) | Verification step (OTP or magic link) before storing the password or issuing a session |
+| **242** (two-factor required) | Descope MFA step before storing the password or issuing a session; deny if it can't complete |
+| **404** (unknown user or wrong password), **409**, **410**, **423**, any other code, timeouts, 5xx | Deny |
+
+For users already imported (`freshlyMigrated`), the Flow signs them in with OTP or magic link and
+stores the password with **Update Password** (not Sign Up / Password), then clears the flag.
 
 **Path 3 — JIT migration with FusionAuth as a custom OIDC provider.** Configure FusionAuth as a
 [custom OAuth/OIDC provider](https://docs.descope.com/auth-methods/oauth/providers/custom-provider)
@@ -1645,7 +1673,7 @@ they gate production logins.
 | `next-auth` session cookie | Stays (if `next-auth` is kept) or replaced by `DS`/`DSR` |
 | DPoP-bound tokens | Bearer session tokens (DPoP not part of the default Descope SDK flow) |
 | Access / refresh token lifetimes (tenant, overridable per application) | Project session/refresh token lifetimes |
-| `aud` = Application ID | **No `aud` by default** — configure via JWT Template if validated |
+| `aud` = Application ID | Descope SDK session tokens: **no `aud` by default**, configure via JWT Template if validated. Federated OIDC App tokens: carry an `aud` already (see *Audience Validation Is Opt-In*) |
 | `tid`, `applicationId`, `authenticationType`, `sid` claims | Not present by default — add via JWT Template only if the app reads them |
 | JWKS at `/.well-known/jwks.json` | Descope JWKS endpoint |
 
@@ -1722,9 +1750,27 @@ references to the Descope user ID. This is the most common silent data bug after
 
 FusionAuth emails are unique per tenant; Descope login IDs are unique per project. When FusionAuth
 tenants become Descope tenants, `jane@acme.com` in tenants A and B becomes one Descope user with two
-memberships — but she had two passwords, two profiles, and maybe two MFA setups. Count duplicates
-before planning, agree the rule (most recent sign-in wins is the usual default), and tell affected
-users which password still works.
+memberships — but she had two passwords, two profiles, and maybe two MFA setups.
+
+**A merge can hand one person's account to another.** FusionAuth tenants are separate user pools, so
+anyone may have registered `jane@acme.com` in tenant B without proving they own that address. If an
+unverified record in B wins the merge, its password, MFA, and roles become Jane's merged identity, and
+whoever created it can take over her account. Use this rule:
+
+- **Auto-merge only when every source record has `verified = true` and the same `active` status.**
+  Then pick the password, profile, and TOTP seed from one record (most recent `last_login_instant` is
+  the usual default), and give the merged user one membership per tenant, each with that tenant's
+  roles.
+- **Everything else goes to manual resolution.** If any record is unverified, or the records disagree
+  on `active` or lock status, don't import that email automatically. Write it to a review list for the
+  team to resolve. A Descope user's disabled status covers the whole project, so it can't express
+  "inactive in tenant A, active in tenant B". The resolution is either to leave the inactive tenant's
+  membership off or to disable the user, and a person makes that call.
+- **Or keep the pools separate.** If many duplicates conflict, map those FusionAuth tenants to
+  separate Descope Projects instead of tenants.
+
+Count duplicates, and how many fall into each bucket, before planning. Tell affected users which
+password still works.
 
 ### HMAC Secrets and Hardcoded Keys Fail Silently
 
@@ -1754,9 +1800,18 @@ post_logout_redirect_uri })`.
 
 FusionAuth tokens carry `aud` = the Application ID, and backends — especially ASP.NET with
 `options.Audience`, Spring with an audience validator, and `jose` with `audience` — often check it.
-Descope session tokens have **no `aud` claim by default**. Apps relying on audience validation must
-(1) configure a custom `aud` claim in a JWT Template and (2) pass `audience` to `validateSession()`.
-Otherwise validation either fails or silently stops checking something it used to check.
+Keep that check. What it validates against depends on which Descope token the backend receives:
+
+- **Descope SDK session tokens** (the app adopted the Descope SDK) have **no `aud` claim by
+  default**. Configure a custom `aud` claim in a JWT Template and pass `audience` to
+  `validateSession()`.
+- **Federated OIDC App tokens** (the app kept its OIDC library) already carry an `aud` — the project
+  ID, the client ID, or the app ID, per the Descope docs. Decode one token from the new app to confirm
+  the value, and point the existing validator at it, usually the Federated App's Client ID.
+
+Don't remove an audience validator unless you've confirmed no other application shares the Descope
+project. Otherwise the backend accepts tokens issued for those apps. Without one of the two fixes,
+validation either fails or silently stops checking something it used to check.
 
 ### Plan Dual Token Validation for Any Phased Cutover
 

@@ -665,6 +665,12 @@ skills/
 │       ├── implementation-nuances.md - Per-framework patterns, user export/JIT paths, ReBAC and prehook mapping, gotchas
 │       ├── flows-and-widgets.md - Frontegg→Descope lingo map, self-service portal mapping, Flow/Widget guides
 │       └── frontegg-detection-patterns.md - Codebase search commands and known Frontegg env vars
+├── fusionauth-to-descope/
+│   ├── SKILL.md - Three-phase migration workflow (MCP check, plan, execution)
+│   └── references/
+│       ├── implementation-nuances.md - Per-framework patterns, export queries, password hash mapping, JIT path, gotchas
+│       ├── flows-and-widgets.md - FusionAuth→Descope lingo map, self-service and admin surface mapping, Flow/Widget guides
+│       └── fusionauth-detection-patterns.md - Codebase search commands and common FusionAuth env vars
 ├── azure-ad-b2c-to-descope/
 │   ├── SKILL.md - Three-phase migration workflow (MCP check, plan, execution)
 │   └── references/

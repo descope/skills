@@ -52,7 +52,8 @@ So what a FusionAuth tenant becomes depends on what it was used for:
 
 When FusionAuth tenants become Descope tenants, users that existed separately in several FusionAuth
 tenants under the same email become **one** Descope user with several tenant memberships. That merge
-is a real decision (whose password, whose profile data) — see SKILL.md Step 4 → *Email uniqueness*.
+is a real decision (whose password, whose profile data), and merging an unverified record can hand
+one person's account to another — see SKILL.md Step 4 → *Email Uniqueness Across Tenants*.
 
 | FusionAuth term | Descope term | Notes |
 |---|---|---|
