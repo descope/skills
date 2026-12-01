@@ -1,7 +1,7 @@
 {
   "name": "descope-skills",
   "displayName": "Descope Skills",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Descope authentication skills: integration, Auth0/Okta/WorkOS/Stytch/PingOne/Frontegg/FusionAuth migration, Terraform, FGA authorization schemas, security review, BYOS custom UI, and Descope flows",
   "author": {
     "name": "Descope",
