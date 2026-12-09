@@ -221,9 +221,11 @@ function HomeScreen() {
   async function callBackend(path: string) {
     const fresh = await refreshSessionIfAboutToExpire();
     if (!fresh) throw new Error('Not signed in');
-    return fetch(`https://api.example.com${path}`, {
+    const res = await fetch(`https://api.example.com${path}`, {
       headers: { Authorization: `Bearer ${fresh.sessionJwt}` },
     });
+    if (res.status === 401) await clearSession(); // refresh token expired: back to sign-in
+    return res;
   }
 
   async function logout() {
