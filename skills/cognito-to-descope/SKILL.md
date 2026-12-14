@@ -16,7 +16,7 @@ description: >
 
 # AWS Cognito → Descope Migration Skill
 
-Follow a **deep analysis → planning → optional execution** workflow. Do not modify any code until the user explicitly selects Guided Migration Mode. Use the **Descope Docs MCP server** as the source of truth for all Descope-specific information throughout — do not guess at Descope APIs, flows, or configurations.
+Follow a **deep analysis → planning → optional execution** workflow. Do not modify any code until the user explicitly selects Guided Migration Mode. Use the connected **Descope MCP** (the Descope MCP Server, or the Descope Docs MCP for docs only — see MCP Check) as the source of truth for all Descope-specific information throughout — do not guess at Descope APIs, flows, or configurations.
 
 ---
 
@@ -121,108 +121,52 @@ async function handleProfileSave(formData: FormData) {
 
 ---
 
-## MCP Setup (Run Before Everything Else)
+## MCP Check (BLOCKING — Run Before Everything Else)
 
-Before any phase begins, ensure the Descope Docs MCP server is available at `https://docs-mcp.descope.com/mcp`. Run this check automatically — do not ask the user.
+Before doing anything else, check which Descope MCP is connected:
+- **Descope MCP Server** — call `docs_search` with a simple query (e.g., "session validation").
+  It searches the docs and can also read and change the Descope project.
+- **Descope Docs MCP** (docs only) — call `search-descope-docs`.
 
-The server provides two tools used throughout this skill:
-- `ask-question-about-descope` — AI-powered Q&A about Descope features
-- `search-descope-docs` — semantic search across Descope documentation
+**If the Descope MCP Server is connected:** continue to the pre-migration discovery questions.
 
-### Step 1: Detect the environment
+**If it isn't**, show this message and use `AskUserQuestion`:
 
-```bash
-# Claude Code (CLI)
-claude mcp list 2>/dev/null | grep descope-docs
+> **Connect the Descope MCP Server.** This skill uses it to check current SDK methods and
+> features, and it can read your Descope project and make management changes to it with your
+> approval. Without it, guidance may be stale. Server URL `https://mcp.descope.com` (other
+> regions and client setup: https://docs.descope.com/mcp/mcp-server).
+>
+> For docs lookups only, you can connect the Descope Docs MCP instead:
+> `https://docs-mcp.descope.com/mcp`.
+>
+> **Connect it before we continue, or proceed without it?**
 
-# VS Code
-ls .vscode/mcp.json 2>/dev/null || echo "not found"
+- Connect: pause and wait. Once they confirm, re-check by calling `docs_search`, then
+  `search-descope-docs` if that fails. If only the Docs MCP responds, continue as "Proceed with
+  only the Docs MCP" below.
+- Proceed with only the Docs MCP: use it for doc lookups; the Console setup stays manual.
+- Proceed with neither: flag any SDK-specific answers as "based on last known documentation —
+  verify against the current SDK."
 
-# Cursor
-ls ~/.cursor/mcp.json 2>/dev/null || echo "not found"
+**Changes through the Descope MCP Server.** Name the project on every call: `projectId` on the
+`*_read` / `*_write` tools, `args.projectId` on `session` actions. Use the Project ID the user
+confirmed for this migration (collected in the Phase 5 pre-flight, and the app's
+`DESCOPE_PROJECT_ID` once set). Get the user's approval for each change before making it. If the
+`session` tool lists the `selectProject` and `elevate` actions, also select the project before the
+first change and elevate (`session` → `elevate`) after each approval. If the user declines, skip the
+change. If any other step fails, leave it in the Manual Steps Checklist (section 10 of
+`migration-plan.md`) for the user to do.
 
-# Generic project-level fallback
-ls .mcp.json 2>/dev/null || echo "not found"
-```
-
-### Step 2: Check if `descope-docs` is already registered
-
-If `claude mcp list` shows `descope-docs` — it is already registered. Skip to Step 4.
-
-If a config file was found, read it and check whether `descope-docs` is present.
-
-### Step 3: Register the server
-
-Apply the method that matches the detected environment. If multiple environments are present, apply all of them.
-
-**Claude Code (CLI)** — preferred; registers server globally:
-```bash
-claude mcp add --transport http descope-docs https://docs-mcp.descope.com/mcp
-```
-
-**VS Code** — create or patch `.vscode/mcp.json` in the project root:
-```json
-{
-  "servers": {
-    "descope-docs": {
-      "type": "http",
-      "url": "https://docs-mcp.descope.com/mcp"
-    }
-  }
-}
-```
-
-**Cursor** — patch `~/.cursor/mcp.json`:
-```json
-{
-  "mcpServers": {
-    "descope-docs": {
-      "url": "https://docs-mcp.descope.com/mcp"
-    }
-  }
-}
-```
-
-**Windsurf** — patch `mcp_config.json` (found via Settings → MCP → view raw config):
-```json
-{
-  "mcpServers": {
-    "descope-docs": {
-      "serverUrl": "https://docs-mcp.descope.com/mcp"
-    }
-  }
-}
-```
-
-**Fallback (unknown environment)** — create `.mcp.json` in the project root:
-```json
-{
-  "mcpServers": {
-    "descope-docs": {
-      "url": "https://docs-mcp.descope.com/mcp"
-    }
-  }
-}
-```
-
-When patching an existing JSON file: preserve all existing keys. Only append `descope-docs`. Never create duplicate entries.
-
-### Step 4: Validate
-
-After any write, re-read the file and confirm: JSON is valid, the `descope-docs` entry is present with the correct URL, and no other entries were modified or removed.
-
-Report to the user:
-```
-MCP: descope-docs server [already configured / registered via claude mcp add / added to <config file>]
-```
-
-Then ask the pre-migration discovery questions below before proceeding to Phase 1.
+Do not continue until this step is resolved. Then ask the pre-migration discovery questions below before proceeding to Phase 1.
 
 ---
 
 ## Pre-Migration Discovery Questions
 
 Before beginning Phase 1 analysis, use the **AskUserQuestion** tool to ask the following questions. These answers shape the entire migration plan — ask them all in a single prompt so the user can respond in one go.
+
+Questions 1, 2 and 4 are **required** — always ask them. Question 3 may be skipped only when no SSO is in use. `AskUserQuestion` takes at most four questions per call, so any question you add (tenancy, Descope project, password handling) goes in a **second** call — never drop a required question to make room.
 
 ```
 I have a few quick questions before diving into the analysis — your answers will shape the migration plan:
@@ -233,13 +177,16 @@ I have a few quick questions before diving into the analysis — your answers wi
 
 3. **Enterprise SSO** (skip if not applicable): Do you have SAML or OIDC-based enterprise SSO today? If yes, would you prefer a no-code setup via the Descope SSO Setup Suite, or do you want to configure it programmatically?
 
-4. **User volume**: Roughly how many users will be migrated? (Helps choose between bulk migration, JIT migration, or working with a Descope CSM for large-scale migrations.)
+4. **User volume**: Roughly how many users will be migrated? Options: **Test/demo only** · **Under 50k** · **50k or more**
 ```
 
 Record the answers in the architecture model and use them throughout:
 - **Embed flow**: Use `<Descope flowId="..." />` everywhere (no OIDC endpoints needed). **OIDC redirect**: Use Descope as an OIDC provider — configure Applications in Console.
 - **Low-code preferred**: Recommend Console-based flow configuration, Descope User Management Widget, and SSO Setup Suite wherever possible over programmatic equivalents.
-- **Large user base (50k+)**: Flag early that they should reach out to their Descope CSM to coordinate the migration cutover, and consider a preemptive Lambda trigger to push users to Descope as they authenticate during the cutover window.
+- **User volume** — every plan must recommend a strategy for the bucket chosen:
+  - **Test/demo only**: no import. Recreate the test users in Descope with a seed script (see "Cognito tooling during the transition" in Phase 5).
+  - **Under 50k**: import users with the Descope migration tool (keeps attributes, groups and the Cognito `sub`). For passwords, recommend **JIT migration** via a Generic HTTP Connector when password continuity matters (Cognito stays up for a transition window; an App Client with a secret needs the `SECRET_HASH` handling in `references/implementation-guide.md`), otherwise a password reset or passwordless sign-in on first login. No CSM involvement needed.
+  - **50k or more**: same as above, plus flag early that they should reach out to their Descope CSM to coordinate the migration cutover, and consider a preemptive Lambda trigger to push users to Descope as they authenticate during the cutover window.
 
 > **Opportunistic Console/flows prompting (throughout all phases)**: Whenever you find server-side code that generates emails, initiates SSO, or manages user journeys, ask whether it could instead be handled by a Descope Flow or Console configuration. Flows can replace custom code for OTP delivery, magic links, password reset, SSO routing, MFA enrollment, and more. Ask before assuming code-based migration is required.
 
@@ -291,7 +238,7 @@ Read each file found by search patterns. Understand the pattern — do not just 
 
 ## Phase 2: Cognito → Descope Concept Mapping
 
-Query the Descope Docs MCP server for each concept found in Phase 1. Only include concepts actually present in this codebase — do not generate generic tables.
+Query the connected Descope MCP (`docs_ask_question` / `docs_search` on the Descope MCP Server, or `ask-question-about-descope` / `search-descope-docs` on the Docs MCP) for each concept found in Phase 1. Only include concepts actually present in this codebase — do not generate generic tables.
 
 ### Descope Tenant Model — Read Before Mapping Any Multi-Tenancy Pattern
 
@@ -321,6 +268,7 @@ A Tenant represents a customer organization inside a B2B multi-tenant applicatio
 2. Group values are organization identifiers (`acme`, `tenant_123`, a UUID, a company name) → analyze whether **Descope Tenants** are appropriate.
 3. Multiple User Pools, one per customer org → map each pool to a **Descope Tenant** inside one Project.
 4. A User Pool Group is linked to a per-customer SAML IdP → map to a **Descope Tenant** with an SSO connection configured.
+5. A custom attribute holds an organization identifier (`custom:tenant_id`, `custom:org`, `custom:company`, `custom:account_id`) → recommend **Descope Tenants** by default when users are grouped by it or data is partitioned by it (it is stored on records, filtered on, or put into the token). Keep it as a plain custom attribute only if it is informational and nothing is scoped by it. Give the same recommendation every time for the same evidence.
 
 **Signals in Phase 1 that indicate Descope Tenants are needed:**
 - `cognito:groups` values that look like org names or IDs rather than permission levels
@@ -328,8 +276,15 @@ A Tenant represents a customer organization inside a B2B multi-tenant applicatio
 - `identity_provider=<orgName>` in Hosted UI redirect URLs
 - Multiple `COGNITO_USER_POOL_ID` variants in env files (one per customer or environment)
 - Adjacent code mapping group names to customer records in a database
+- A custom attribute holding an org identifier (`custom:tenant_id`, `custom:org`, `custom:company`), especially when it is copied into tokens by a pre-token-generation Lambda or stored on database records
 
 **If none of these signals are present:** all `cognito:groups` usage is capability-based → map everything to Descope Roles. Skip any Tenant-related steps in the migration plan.
+
+**When capability groups and tenants are both present, ask — don't decide — the role scope.** Cognito groups are pool-wide, so an `admin` group today can act on every organization's users. Use `AskUserQuestion`:
+- **Project-level roles** (recommended default — keeps Cognito parity): `admin` stays global; tenants only record membership.
+- **Tenant-scoped roles**: `admin` becomes admin of one tenant only. This changes product behavior (a global admin loses access to other tenants), so it needs the user's explicit choice.
+
+If the current behavior lets one organization's admin act on another organization's users, list that under trade-offs and considerations either way. Also ask how users join an existing tenant (invite, verified email domain, or free sign-up), since Cognito apps often derive it from a user-supplied value.
 
 ---
 
@@ -365,7 +320,7 @@ When MFA is detected (TOTP, SMS, or device-based), do not default to mapping it 
 2. If integrated: document MFA as a step inside the main "Sign-Up or In" flow in Descope.
 3. If separate: document as a dedicated sub-flow that the main flow invokes after initial authentication.
 
-> MFA enrollments (TOTP apps, SMS codes) **cannot be migrated**. All enrolled users must re-enroll after migration. Flag this prominently in Section 7 (Risk & Edge Cases).
+> MFA enrollments (TOTP apps, SMS codes) **cannot be migrated**. All enrolled users must re-enroll after migration. Flag this prominently in Section 7 (Trade-offs, Considerations & Edge Cases).
 
 **Reference**: `references/implementation-guide.md` for framework-specific before/after patterns and additional context per integration type.
 
@@ -381,13 +336,13 @@ The plan has 10 sections:
 
 | Section | Content |
 |---|---|
-| 1. Executive Summary | Current state, target state, migration strategy, key risks |
+| 1. Executive Summary | Current state, target state, migration strategy, key trade-offs and considerations |
 | 2. Current Architecture Analysis | System architecture, auth flow diagram, integration points table, dependencies |
 | 3. Concept Mapping | Tables from Phase 2 — tailored to what was actually found; token claims before/after |
 | 4. System Impact Analysis | APIs/auth layers, frontend apps, backend services, data layer, third-party integrations |
 | 5. Step-by-Step Migration Plan | Phases A–H: project setup, user migration, backend, frontend, auth layers, data, infra, cutover |
 | 6. Code-Level Changes | Files-to-modify table (file:line, change, complexity); cross-cutting patterns with before/after |
-| 7. Risk & Edge Cases | Risk register table (risk, severity, trigger, mitigation); hidden dependencies |
+| 7. Trade-offs, Considerations & Edge Cases | Trade-offs and considerations table (consideration, severity, trigger, mitigation); hidden dependencies |
 | 8. Testing Strategy | Unit tests, integration tests, manual auth flow checklist, regression areas |
 | 9. Rollout Plan | Pre-cutover, cutover, post-cutover steps; monitoring; fallback |
 | 10. Manual Steps Checklist | Console setup, connectors, attribute schema, Lambda triggers, JWT Templates, API Gateway, Identity Pools, M2M, email templates |
@@ -406,13 +361,13 @@ After generating `migration-plan.md`, present this message to the user verbatim:
 
 **Your migration plan is ready at `migration-plan.md`.**
 
-It covers your full architecture, all Cognito patterns detected, concept mappings, code-level changes, risks, and a phased rollout plan.
+It covers your full architecture, all Cognito patterns detected, concept mappings, code-level changes, trade-offs and considerations, and a phased rollout plan.
 
 **What would you like to do next?**
 
 **Option 1 — Plan-Only Mode**
 You review and execute the migration yourself using the plan as your guide. Suggested approach:
-- Open `migration-plan.md` alongside the Descope Docs MCP server for reference
+- Open `migration-plan.md` alongside the Descope MCP for reference
 - Work through the phases in order — the manual steps checklist is your primary driver
 - The plan includes exact file paths and before/after patterns for each code change
 
@@ -421,7 +376,7 @@ I implement the migration with you step-by-step:
 - Each step is explained before any code is changed
 - I show you diffs and ask for confirmation before proceeding
 - We work through phases in order, never making large blind changes
-- I reference your codebase patterns and the Descope Docs MCP server throughout
+- I reference your codebase patterns and the Descope MCP throughout
 
 Which would you like?
 
@@ -457,9 +412,18 @@ Before we start making changes, I want to confirm a few things so the migration 
    [Name the specific file(s)] — what does this file do? Understanding its purpose will help me migrate it correctly.
 ```
 
+**Write the answers back into the plan.** After the pre-execution questions are answered, and before Step 1, update `migration-plan.md` to match: the decisions table, the trade-offs and considerations, and the Section 10 Manual Steps Checklist (remove open items the answers settled). The plan is the checklist the user follows after you finish, so it must reflect every decision made in this session.
+
 > **Never guess the intent of infrastructure or bootstrap files.** If a file like `bootstrap.mjs`, `seed.ts`, or `init-auth.js` contains auth configuration or management calls, ask what it does before migrating it.
 
-> **SDK method accuracy**: Never hedge method names with phrases like "verify the exact method name in the SDK type declarations." Use the Descope Docs MCP server (`ask-question-about-descope`) to look up the correct method name before writing any code that calls a Descope SDK method.
+> **SDK method accuracy**: Never hedge method names with phrases like "verify the exact method name in the SDK type declarations." Use the connected Descope MCP (`docs_ask_question` on the Descope MCP Server, or `ask-question-about-descope` on the Docs MCP) to look up the correct method name before writing any code that calls a Descope SDK method.
+
+### Cognito tooling during the transition
+
+Cognito keeps running until cutover is done (and through any JIT window). So during execution:
+- **Don't delete or rewrite Cognito-side artifacts**: Lambda triggers, IaC (SAM, CDK, CloudFormation, Terraform), and Cognito seed, admin or ops scripts. List them in the plan's decommission step instead.
+- **Add Descope equivalents alongside**, e.g. a new `seed-descope` script next to the Cognito seed script, not in place of it.
+- **Keep fixture data consistent.** If app data is keyed by the Cognito `sub` and you write a Descope dev seed, give seeded users the same mapping the real import uses (e.g. the migration tool's `cognitoSub` custom attribute), or state in the script and the plan that the mapping is left out and which records it orphans.
 
 ### Execution principles
 
@@ -467,7 +431,7 @@ Before we start making changes, I want to confirm a few things so the migration 
 2. Before each step: state what you are about to do, which file(s) are affected, and why.
 3. After each step: show the diff. Ask "Does this look right? Should I continue to the next step?"
 4. If a step fails or produces unexpected output: stop. Diagnose before proceeding.
-5. Continuously reference the existing codebase patterns and Descope Docs MCP server.
+5. Continuously reference the existing codebase patterns and the Descope MCP.
 6. Never skip the manual steps — flag them explicitly. They are not optional.
 
 ### Execution order

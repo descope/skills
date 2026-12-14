@@ -196,11 +196,23 @@ Grep: rememberDevice\(|forgetDevice\(|Auth\.rememberDevice|getDevice\(
 
 Surfaces in migration tool dry-run output. Note presence now — these users cannot use password sign-in after migration and must be routed to magic link or OTP.
 
+### Token lifetimes (carry into Descope session settings)
+
+```
+Grep: AccessTokenValidity|IdTokenValidity|RefreshTokenValidity|TokenValidityUnits
+Grep: accessTokenValidity|idTokenValidity|refreshTokenValidity     (CDK)
+Grep: access_token_validity|id_token_validity|refresh_token_validity   (Terraform)
+```
+
+If none are set, Cognito's defaults apply (access and ID tokens 60 min, refresh token 30 days). Record the values for the Session Management item in the plan's Manual Steps Checklist.
+
 ### Custom Cognito attributes
 
 ```
 Grep: custom:                                       (catches custom:department, custom:role, etc.)
 ```
+
+A custom attribute that holds an organization identifier (`custom:tenant_id`, `custom:org`, `custom:company`, `custom:account_id`) is a tenancy signal. Apply decision rule 5 in SKILL.md Phase 2.
 
 ---
 

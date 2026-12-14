@@ -38,7 +38,7 @@ breaks multi-tenancy analysis in Phase 2.
 | **Migrate User trigger** | **JIT migration via Generic HTTP Connector** in Flow | Users are migrated on first sign-in without bulk import. |
 | **Custom Authentication Challenge** | **Scriptlet** in a Flow | Fully custom auth logic runs inline inside a Flow step. |
 | **M2M / Client Credentials** | **Access Key** | Exchange for a short-lived JWT. Supports expiration, permitted IPs, tenant/role scoping. |
-| **Identity Pools (Federated Identities)** | Not directly replaced by Descope | Identity Pools are an AWS mechanism for exchanging tokens for short-lived IAM credentials (to access S3, DynamoDB, etc. directly from the client). Descope does not replicate this. The typical approach is to add Descope as a custom OIDC provider in the existing Cognito Identity Pool so it can exchange Descope JWTs for IAM credentials — but verify the current recommended approach with the Descope Docs MCP server (`ask-question-about-descope "Cognito Identity Pool federated OIDC"`) before implementing, as this integration may have evolved. |
+| **Identity Pools (Federated Identities)** | Not directly replaced by Descope | Identity Pools are an AWS mechanism for exchanging tokens for short-lived IAM credentials (to access S3, DynamoDB, etc. directly from the client). Descope does not replicate this. The typical approach is to add Descope as a custom OIDC provider in the existing Cognito Identity Pool so it can exchange Descope JWTs for IAM credentials — but verify the current recommended approach with the Descope MCP (`docs_ask_question` or `ask-question-about-descope`: "Cognito Identity Pool federated OIDC") before implementing, as this integration may have evolved. |
 | **Cognito as OIDC provider for external clients** | **Federated Application** (OIDC/SAML) | Different from an App Client: an App Client is how *your own app* talks to Cognito (SDK calls, direct auth). This row is the case where *other external applications* (a third-party SaaS, a partner app, another internal service) redirect their users to your Cognito Hosted UI domain for login and receive tokens back via OAuth PKCE — your Cognito User Pool is acting as the Authorization Server. In Descope, configure an OIDC or SAML Federated Application in Console → Applications to serve the same role. External clients update their authorization endpoint URL to point at Descope instead of Cognito. |
 | **Custom attributes** (`custom:*`) | **Custom Attributes** | Defined in Console → Project → Custom Attributes. |
 | **SMS MFA** | **OTP via SMS** (Flow step) | Configure under Console → Authentication Methods → SMS OTP. |
@@ -51,7 +51,7 @@ breaks multi-tenancy analysis in Phase 2.
 
 ### Other Descope-specific terms
 
-The terms below cover the concepts most frequently encountered during a Cognito migration. They are not exhaustive — for the full Descope glossary or deeper explanations, use the Descope Docs MCP server: `ask-question-about-descope "what is a [term]"`.
+The terms below cover the concepts most frequently encountered during a Cognito migration. They are not exhaustive — for the full Descope glossary or deeper explanations, use the Descope MCP (`docs_ask_question` or `ask-question-about-descope`): "what is a [term]".
 
 - **Project** — the top-level unit. Think Cognito User Pool.
 - **Flow** — visual auth pipeline. Replaces Lambda triggers + Hosted UI + Custom Challenge sequences.
@@ -283,7 +283,7 @@ Ask before writing code: *"Does a Widget cover this use case?"*
 
 The SSO Setup Suite is a no-code Console wizard for SAML and OIDC SSO configuration.
 It guides tenant admins through per-tenant SSO setup with step-by-step instructions
-specific to common IdPs (Okta, Azure AD, Google Workspace, etc.).
+specific to common IdPs (Okta, Microsoft Entra ID, Google Workspace, etc.).
 
 ### When to recommend it
 
@@ -306,7 +306,7 @@ Surface this before migrating any SSO-related code:
 ### What it does
 
 - Generates per-tenant SAML metadata and ACS URL
-- Walks tenant admins through IdP-specific setup (Okta, Azure, Google, etc.)
+- Walks tenant admins through IdP-specific setup (Okta, Microsoft Entra ID, Google, etc.)
 - Handles SCIM token generation for provisioning
 - Removes engineering involvement for SSO onboarding of new tenants
 

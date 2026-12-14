@@ -2,7 +2,7 @@
 
 ## Agent Instructions
 
-Generate each section by populating the templates below from Phase 1 and Phase 2 analysis. Do not use generic boilerplate — every row in every table must reference actual files found in this codebase. Every file reference must include `file:line`. Every risk must name the specific file that creates it.
+Generate each section by populating the templates below from Phase 1 and Phase 2 analysis. Do not use generic boilerplate — every row in every table must reference actual files found in this codebase. Every file reference must include `file:line`. Every trade-off or consideration must name the specific file that creates it.
 
 This is a template. Replace all `[placeholder]` values with codebase-specific information before writing `migration-plan.md` to the repository root.
 
@@ -28,8 +28,8 @@ This is a template. Replace all `[placeholder]` values with codebase-specific in
 ### Migration Strategy
 [Recommend incremental (passive expiry + dual-validation) or big-bang based on risk analysis. State why.]
 
-### Key Risks
-[Top 3 risks specific to this codebase — not generic boilerplate. Name the file and line for each.]
+### Key Trade-offs and Considerations
+[Top 3 trade-offs and considerations specific to this codebase — not generic boilerplate. Name the file and line for each.]
 
 ---
 
@@ -56,8 +56,8 @@ User → [React SPA] → Amplify.configure → Cognito Hosted UI
 | Database scoping | [file:line] | [e.g., WHERE user_id = req.user.sub] | [e.g., sub changes — DB remapping needed] |
 | [add rows for each layer found] | | | |
 
-### Key Dependencies and Risks
-[Specific risks for this codebase — enumerate each risk with the file and line that creates it]
+### Key Dependencies and Considerations
+[Specific trade-offs and considerations for this codebase — enumerate each one with the file and line that creates it]
 
 ---
 
@@ -245,18 +245,18 @@ Affected files: [list at file:line]
 
 ---
 
-## 7. Risk & Edge Cases
+## 7. Trade-offs, Considerations & Edge Cases
 
-### Risk Register
+### Trade-offs and Considerations
 
-| Risk | Severity | Trigger | Mitigation |
+| Consideration | Severity | Trigger | Mitigation |
 |---|---|---|---|
 | Cognito `sub` used as DB FK | [HIGH if found at file:line] | User lookups break post-migration | DB remapping script before cutover |
 | MFA re-enrollment | [HIGH if MFA enabled] | All enrolled users lose MFA on cutover | User communication + grace period |
 | Active sessions during cutover | MEDIUM | API calls fail mid-session | Dual-validation middleware + passive expiry |
 | Custom JWT claims disappear | [HIGH if claims found at file:line] | Authorization checks fail | Recreate in JWT Templates before cutover |
 | Token issuer/audience checks hardcoded | [HIGH if found at file:line] | Token validation rejects new tokens | Update all iss/aud checks |
-| [Add codebase-specific risks with file:line] | | | |
+| [Add codebase-specific considerations with file:line] | | | |
 
 ### Hidden Dependencies
 [Things found in Phase 1.9 that aren't obvious from the auth files alone — service-to-service token forwarding, third-party integrations, RLS policies, etc.]
@@ -314,8 +314,9 @@ Affected files: [list at file:line]
 
 **Post-cutover**:
 1. Remove dual-validation middleware once Cognito entries gone from logs
-2. Decommission Cognito User Pool
-3. Remove Cognito packages and dead code
+2. Decommission Cognito User Pool (after any JIT window ends)
+3. Remove Cognito Lambda triggers, IaC (SAM / CDK / CloudFormation / Terraform), and Cognito seed, admin or ops scripts — [list each with its path]
+4. Remove Cognito packages and dead code
 
 ### Monitoring
 - Log `source` field on every token validation (cognito vs. descope)
@@ -336,6 +337,7 @@ These items require action in the Descope Console or external systems. The app w
 - [ ] Fill in `DESCOPE_MANAGEMENT_KEY` (for backend management operations)
 - [ ] Configure "Sign-Up or In" flow with: [list auth methods]
 - [ ] Add redirect URLs: [list from codebase]
+- [ ] Project → Session Management: set session token and refresh token lifetimes to match Cognito — [values of `AccessTokenValidity` / `IdTokenValidity` / `RefreshTokenValidity` with file:line, or Cognito's defaults (60 min / 30 days) if the app doesn't set them]. Descope's defaults differ, so session length changes silently if this is skipped.
 - [ ] [If MFA] Add MFA enrollment step; plan user re-enrollment communication
 
 **B. [If social/SAML] Connectors (app broken until done)**
@@ -363,4 +365,13 @@ These items require action in the Descope Console or external systems. The app w
 
 **I. Email templates**
 [Recreate custom templates in Descope Console → Authentication Methods → Email]
+
+**J. [If User Pool Groups or tenancy] Roles and Tenants**
+- [ ] Roles: [each group → role, with its scope (project-level or tenant-scoped, per the user's answer) and which role is the default]
+- [ ] Tenants: [each tenant to create, with the ID that existing app data expects; how new tenants are created and who can join, per the user's answer]
+
+**K. Decommission (after cutover and any JIT window)**
+- [ ] [Remove any JIT connector branch from the flow]
+- [ ] [Delete the Cognito User Pool / IaC stack, e.g. `sam delete --stack-name …`, with file:line of the template]
+- [ ] [Delete Lambda triggers, Cognito seed/admin/ops scripts, Cognito env vars and env backups — list each with its path]
 ```

@@ -108,7 +108,7 @@ Apps that use Cognito Hosted UI with PKCE can swap the Authorization Server to D
 ### Token differences
 
 - **Cognito**: Two tokens per session — an **ID token** (identity: `sub`, `email`, `cognito:username`, `cognito:groups`, custom attributes) and an **access token** (authorization: scopes, client). JWKS at `https://cognito-idp.{region}.amazonaws.com/{userPoolId}/.well-known/jwks.json`. Issuer: `https://cognito-idp.{region}.amazonaws.com/{userPoolId}`.
-- **Descope**: One **session token** (JWT) plus a **refresh token** (`DSR` cookie). JWKS at `https://api.descope.com/v2/keys/{projectId}`. Issuer: `https://api.descope.com/{projectId}` for standard flows. **Note**: the issuer URL changes when using Inbound Apps or MCP Auth — do not hardcode it. Use the Descope Docs MCP server (`ask-question-about-descope`) to confirm the correct issuer and JWKS endpoint for your specific setup before configuring any JWT authorizer or `iss` validation.
+- **Descope**: One **session token** (JWT) plus a **refresh token** (`DSR` cookie). JWKS at `https://api.descope.com/v2/keys/{projectId}`. Issuer: `https://api.descope.com/{projectId}` for standard flows. **Note**: the issuer URL changes when using Inbound Apps or MCP Auth — do not hardcode it. Use the Descope MCP (`docs_ask_question` or `ask-question-about-descope`) to confirm the correct issuer and JWKS endpoint for your specific setup before configuring any JWT authorizer or `iss` validation.
 
 Key claim differences:
 
@@ -187,7 +187,7 @@ Descope's default session JWT contains `sub`, `amr`, `drn`, `tenants`, `roles`, 
 Cognito custom attributes (`custom:department`, `custom:role`, etc.) migrate to Descope custom attributes. Descope requires the attribute schema to be defined **before** importing users with those attributes — otherwise the batch import will silently drop those fields. You can create the schema in two ways:
 
 - **Console**: Console → Users → Attributes → add each attribute manually.
-- **Management API**: use the `customAttributes.set` method in the Descope management SDK to create attribute definitions programmatically — useful if you have many attributes or want this step scripted as part of a repeatable migration pipeline. Consult the Descope Docs MCP server (`ask-question-about-descope "create custom attribute schema management API"`) for the exact method signature.
+- **Management API**: use the `customAttributes.set` method in the Descope management SDK to create attribute definitions programmatically — useful if you have many attributes or want this step scripted as part of a repeatable migration pipeline. Consult the Descope MCP (`docs_ask_question` or `ask-question-about-descope`: "create custom attribute schema management API") for the exact method signature.
 
 ### Amplify v5 vs v6 APIs differ significantly
 

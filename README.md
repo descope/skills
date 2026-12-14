@@ -335,6 +335,33 @@ Guides self-service migrations from **Azure AD B2C** to Descope across any langu
 </details>
 
 <details>
+<summary><b>cognito-to-descope</b> — Migrate applications from AWS Cognito to Descope</summary>
+
+Guides migrations from **AWS Cognito** (User Pools, Identity Pools, and Amplify Auth) to Descope across frontend, backend, and infrastructure. Scans the codebase for every Cognito touchpoint, maps User Pools, App Clients, groups, Lambda triggers, and federated IdPs to Descope concepts, produces a reviewed `migration-plan.md`, then lets you choose plan-only or guided execution. Uses the Descope MCP when available to verify SDK methods, flows, and configuration.
+
+**Use when:**
+- "Migrate my app from AWS Cognito to Descope"
+- "Replace Amplify Auth with Descope"
+- "Our app uses aws-amplify / amazon-cognito-identity-js / aws-jwt-verify — switch to Descope"
+- "How do Cognito Lambda triggers / groups / App Clients map to Descope?"
+
+**Covers:**
+- Amplify v5/v6 with custom UI or the Authenticator component, Cognito Hosted UI (OAuth PKCE), direct `amazon-cognito-identity-js`, NextAuth.js + Cognito, React Native
+- Backend token validation (`CognitoJwtVerifier`, `cognitojwt`, API Gateway authorizers), M2M client credentials, and Identity Pools
+- Federated social and SAML login → Descope OAuth and tenant SSO via the SSO Setup Suite; multi-tenant setups → Descope Tenants
+- Lambda triggers → Flow steps and Connectors, `cognito:groups` → Descope roles, MFA enrollment
+- User import, JIT migration, and Cognito edge cases (`SECRET_HASH`, `FORCE_CHANGE_PASSWORD`, env vars)
+
+**Output:**
+- `migration-plan.md` for human review before any code changes
+- Optional guided code changes across confirmed auth touchpoints
+- Descope Flow, Widget, and Console configuration guidance
+
+**Workflow:** MCP check → codebase analysis → concept mapping → migration plan (human review) → plan-only or guided execution. Never modifies code until you choose guided mode.
+
+</details>
+
+<details>
 <summary><b>descope-fga-schema</b> — Author and apply Descope FGA authorization schemas</summary>
 
 Author, edit, and apply Descope FGA schemas using the ReBAC/ABAC DSL. Validates changes via dry run before applying, warns on data loss, and requires user confirmation before modifying live schema. Requires the Descope Management MCP.
@@ -540,6 +567,23 @@ We have enterprise customers on SAML through B2C — what changes for their IT a
 </details>
 
 <details>
+<summary><b>cognito-to-descope examples</b></summary>
+
+```
+Migrate my Next.js app from AWS Amplify Auth to Descope
+```
+
+```
+Our Express API validates Cognito tokens with aws-jwt-verify — how do we validate Descope sessions instead?
+```
+
+```
+How do our Cognito Lambda triggers and cognito:groups map to Descope?
+```
+
+</details>
+
+<details>
 <summary><b>descope-terraform examples</b></summary>
 
 ```
@@ -678,6 +722,13 @@ skills/
 │       ├── flows-and-widgets.md - B2C→Descope lingo map, Flow/Widget guides, console-vs-code
 │       ├── backend-sdks.md - .NET, Node.js, Python, Java API validation patterns
 │       └── b2c-detection-patterns.md - Code search, read-only Graph discovery, SSO inventory template
+├── cognito-to-descope/
+│   ├── SKILL.md - Five-phase workflow (analysis, mapping, plan, decision, guided execution)
+│   └── references/
+│       ├── implementation-guide.md - Amplify v5/v6, React, Next.js, Node.js, Python, and infrastructure patterns
+│       ├── flows-widgets-console.md - Cognito→Descope lingo map, Lambda trigger mapping, console-vs-code
+│       ├── detection-patterns.md - Codebase search patterns for Cognito usage
+│       └── migration-plan-template.md - Structure for the generated migration-plan.md
 ├── descope-terraform/
 │   ├── SKILL.md - Provider setup, common configurations, and guardrails
 │   └── references/
