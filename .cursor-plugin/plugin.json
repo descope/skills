@@ -1,0 +1,15 @@
+{
+  "name": "descope-skills",
+  "displayName": "Descope Skills",
+  "version": "1.4.1",
+  "description": "Descope authentication skills: integration, Auth0/Okta/WorkOS/Stytch/PingOne/Frontegg/FusionAuth migration, Terraform, FGA authorization schemas, security review, BYOS custom UI, and Descope flows",
+  "author": {
+    "name": "Descope",
+    "email": "support@descope.com",
+    "url": "https://www.descope.com"
+  },
+  "homepage": "https://docs.descope.com",
+  "repository": "https://github.com/descope/skills",
+  "license": "MIT",
+  "keywords": ["descope", "authentication", "terraform", "quickstart", "migration", "frontegg", "fusionauth", "oauth", "sso", "passkey", "mfa", "fga", "authorization", "security", "byos", "flows", "ci-cd", "deployment"]
+}
