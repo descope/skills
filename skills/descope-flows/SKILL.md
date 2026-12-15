@@ -225,11 +225,11 @@ Every task argument is `{type, value}`, `type` `"inline"` for a literal: `"comma
 "get"}`. A list of rows goes in the same wrapper: `"args": {"type": "inline", "value": [rows]}`.
 
 An input the catalog shows as `visible` with type `object` takes a list of `{key, type, value}` rows (`args`,
-`customClaims`, `userPropertiesDefinitions` and the like); `familyPropertiesDefinitions` and
-`dependentPropertiesDefinitions` also take rows. Other object inputs are not rows; set one only when the request needs
-it. With `type` `"context"`, `value` is a context key (with or without `{{ }}`). With any other type, `value` is used
-as is, and `{{key}}` inside a string is still filled from context. A `value` that is itself a list of rows becomes an
-object.
+`customClaims`, `userPropertiesDefinitions`, the management End's `output` and the like), never a plain object;
+`familyPropertiesDefinitions` and `dependentPropertiesDefinitions` also take rows. Other object inputs are not rows;
+set one only when the request needs it. With `type` `"context"`, `value` is a context key (with or without `{{ }}`).
+With any other type, `value` is used as is, and `{{key}}` inside a string is still filled from context. A `value`
+that is itself a list of rows becomes an object.
 
 ```json
 [{"key": "email", "type": "context", "value": "form.email"},
@@ -243,6 +243,21 @@ way the Console writes it. Rows there run, but the Console's flow editor can't o
 ```json
 {"key": "payload", "type": "string", "value": "{\"email\": \"{{form.email}}\", \"plan\": \"pro\"}"}
 ```
+
+### Management flow End
+
+A management flow (a client registration flow, for example) returns its result through the `output` rows of its
+`management-end` task. Each row's `key` is an output name and its `type` sets the value's type:
+
+```json
+"arguments": {"output": {"type": "inline", "value": [
+  {"key": "appRejected", "type": "boolean", "value": true},
+  {"key": "reason", "type": "string", "value": "Only approved clients can register"}]}}
+```
+
+A client registration flow rejects a client by ending with `appRejected` as a boolean `true` (not the string
+`"true"`) and an optional `reason`; the registration then fails with a clear error that includes the reason. Reject
+through this End, not by stopping the flow with an error: an error fails the registration without a clean rejection.
 
 ### Conditions
 
