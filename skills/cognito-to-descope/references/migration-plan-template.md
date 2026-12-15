@@ -167,13 +167,14 @@ User → [React SPA] → Amplify.configure → Cognito Hosted UI
 
 **Full migration**:
 - Run descope-migration tool (dry run → confirm → live run)
-- Handle FORCE_CHANGE_PASSWORD users: [count from dry run, plan for magic link / OTP routing]
+- Handle FORCE_CHANGE_PASSWORD users: [count from dry run; with JIT, a set-new-password step on Cognito's `NEW_PASSWORD_REQUIRED` answer; without JIT, magic link / OTP or a forced reset]
 - MFA re-enrollment: [if MFA detected — all users must re-enroll; communication plan needed]
 
 **JIT migration** (if preferred):
-- Configure HTTP Connector in Descope Console pointing at Cognito
-- [If client secret detected] Deploy proxy service to compute SECRET_HASH
-- Modify Sign-Up or In Flow with JIT migration steps
+- Configure HTTP Connector in Descope Console pointing at Cognito (or at a proxy)
+- [If client secret detected] Deploy proxy service to compute SECRET_HASH: accepts only the Connector's shared secret, rate-limited, no credential logging, returns success/failure only
+- Modify Sign-Up or In Flow with JIT migration steps: branch on `passwordMigrated` (set `false` by any import), not on whether the user exists
+- Handle Cognito's `NEW_PASSWORD_REQUIRED` answer (HTTP 200, no tokens) for FORCE_CHANGE_PASSWORD users: route to a set-new-password step
 
 ### Phase C: Backend Token Validation
 [For each backend service — specific files to update and changes to make]

@@ -224,7 +224,7 @@ port the enrollment API call sequence entirely.
 
 > **TOTP enrollments cannot be migrated.** Cognito does not export TOTP seeds, so all users with an authenticator app enrolled must re-enroll after migration. Flag this prominently in the migration plan and plan a user communication campaign before cutover.
 >
-> **SMS-OTP MFA can be preserved** — as long as phone numbers are migrated with verified status. When running the migration tool, ensure phone numbers are imported as verified. Descope will recognise the verified phone number as a valid login ID and MFA factor; users will not need to re-verify. If phone numbers are imported as unverified, users will be prompted to re-verify on first sign-in.
+> **SMS-OTP MFA can be preserved for verified numbers.** Import each phone number as verified only when that user's Cognito `phone_number_verified` is `true`, and do the same for email with `email_verified`. Never mark every number as verified: an unverified, mistyped or recycled number would become a trusted sign-in and MFA factor for whoever holds it. Users whose number was verified in Cognito won't need to re-verify; the rest verify it on first use.
 
 ---
 

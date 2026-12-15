@@ -128,7 +128,7 @@ Key claim differences:
 
 - **Amplify v5**: `Auth.currentAuthenticatedUser()` for current user, `Auth.currentSession()` for tokens, `Hub.listen('auth', callback)` for auth events.
 - **Amplify v6**: `getCurrentUser()` and `fetchAuthSession()`, imported directly from `aws-amplify/auth` rather than the top-level `aws-amplify` package (Amplify v6 split its API into subpath imports so bundlers can strip unused modules from the final build).
-- **Descope React SDK**: `useSession()` provides `isAuthenticated`, `isSessionLoading`, `session.token`. `useUser()` provides user attributes. Tokens auto-refresh transparently. No event listener setup needed.
+- **Descope React SDK**: `useSession()` provides `isAuthenticated`, `isSessionLoading`, `sessionToken` (the session JWT) and `claims` (its decoded claims). `useUser()` provides user attributes. Tokens auto-refresh transparently. No event listener setup needed.
 
 ---
 
@@ -142,7 +142,7 @@ Key claim differences:
 
 ### FORCE_CHANGE_PASSWORD users
 
-Cognito users with `UserStatus: FORCE_CHANGE_PASSWORD` have never completed their initial sign-in after admin creation. These users cannot authenticate via JIT migration (Cognito rejects the credential). Mark them with a `mustResetPassword` custom attribute set to `true` and route them through a password-set or magic-link step in your Descope Flow on first sign-in.
+Cognito users with `UserStatus: FORCE_CHANGE_PASSWORD` have never completed their initial sign-in after admin creation. With JIT migration, Cognito doesn't reject their temporary password: it answers with HTTP 200 and a `NEW_PASSWORD_REQUIRED` challenge instead of tokens, so the Flow needs its own branch for that response (see [User migration commands and JIT setup](#user-migration-commands-and-jit-setup)). With a bulk import and no JIT, mark them with a `mustResetPassword` custom attribute set to `true` and route them through a password-set or magic-link step in your Descope Flow on first sign-in.
 
 **Before running the migration**, create the `mustResetPassword` custom attribute in Descope — either via Console → Users → Attributes, or via the Management API — so the field is not silently dropped during import. Once a user completes the reset step, update the attribute to `false` via a post-reset Connector or Scriptlet in the Flow.
 
@@ -170,8 +170,8 @@ const isTenantAdmin = descopeClient.validateTenantRoles(authInfo, tenantId, ['ad
 
 ```js
 // After (Descope — frontend, React)
-const { session } = useSession();
-if (session?.token.roles?.includes('admin')) { /* show admin UI */ }
+const { claims } = useSession();
+if (claims?.roles?.includes('admin')) { /* show admin UI */ }
 ```
 
 ### `cognito:username` → `sub`
@@ -209,7 +209,7 @@ Check `package.json` for `aws-amplify` version before writing migration code. Bo
 
 If a Cognito App Client has a client secret, the `USER_PASSWORD_AUTH` flow requires a `SECRET_HASH` = `HMAC-SHA256(clientSecret, username + clientId)`. The Descope Generic HTTP Connector cannot compute this hash itself. Options:
 
-1. **(Recommended) Deploy a proxy service** — yes, this is a developer task. Because the `SECRET_HASH` is computed from your App Client secret (which must never leave your infrastructure), Descope cannot do this on your behalf. You deploy a small Lambda or Express endpoint that receives `{ username, password }`, computes the hash server-side, calls Cognito's `InitiateAuth`, and returns the result. The Descope Generic HTTP Connector calls your proxy, not Cognito directly. This proxy is only needed during the JIT migration window — decommission it once all users have migrated.
+1. **(Recommended) Deploy a proxy service** — yes, this is a developer task. Because the `SECRET_HASH` is computed from your App Client secret (which must never leave your infrastructure), Descope cannot do this on your behalf. You deploy a small Lambda or Express endpoint that receives `{ username, password }`, computes the hash server-side, calls Cognito's `InitiateAuth`, and returns only whether the password was correct. Because it checks passwords, it must accept requests only from the Descope Connector (a shared secret in a header), rate-limit, never log credentials, and never return Cognito's tokens. See [User migration commands and JIT setup](#user-migration-commands-and-jit-setup) for a sample. The Descope Generic HTTP Connector calls your proxy, not Cognito directly. This proxy is only needed during the JIT migration window — decommission it once all users have migrated.
 2. **Create a new public App Client** — no client secret, used only for JIT migration, deleted after all users have migrated.
 
 ### Hosted UI redirect flows
@@ -340,11 +340,11 @@ Factor deletion SDK support:
 
 **Full migration** (bulk import — users reset password or go passwordless on first sign-in):
 
-Cognito does not expose password hashes. All migrated users must use magic link, OTP, or set a new password on first sign-in. Mark them with a `freshlyMigrated` custom attribute to trigger this step in the Descope Flow.
+Cognito does not expose password hashes. All migrated users must use magic link, OTP, or set a new password on first sign-in. Mark them with a `freshlyMigrated` custom attribute to trigger this step in the Descope Flow. If JIT runs alongside the import, use `passwordMigrated` instead (see the JIT Flow steps).
 
 **JIT migration** (preserves passwords — recommended when password continuity matters):
 
-Keep Cognito running during a transition window. On each user's first Descope login, a Generic HTTP Connector verifies their credentials against Cognito in real-time and provisions the user in Descope. See [User migration commands and JIT setup](#user-migration-commands-and-jit-setup).
+Keep Cognito running during a transition window. On each user's first Descope sign-in, a Generic HTTP Connector checks their password against Cognito in real time, then the Flow creates the user if needed and saves the password in Descope. This works whether or not users were bulk-imported first: the Flow branches on a `passwordMigrated` attribute, not on whether the user exists. See [User migration commands and JIT setup](#user-migration-commands-and-jit-setup).
 
 **User ID mapping**: Cognito `sub` values and Descope `sub` values are different UUIDs. The migration tool stores the original Cognito `sub` as a `cognitoSub` custom attribute in Descope. If Cognito `sub` is used as a database foreign key, a DB remapping script is needed after migration.
 
@@ -448,9 +448,9 @@ fetch('/api/data', { headers: { Authorization: `Bearer ${token}` } });
 
 // After
 import { useSession } from '@descope/react-sdk';
-const { session } = useSession();
-// session.token is the current session JWT, auto-refreshed by the SDK
-fetch('/api/data', { headers: { Authorization: `Bearer ${session?.token}` } });
+const { sessionToken } = useSession();
+// sessionToken is the current session JWT, auto-refreshed by the SDK
+fetch('/api/data', { headers: { Authorization: `Bearer ${sessionToken}` } });
 ```
 
 Replace sign-out:
@@ -463,7 +463,7 @@ await Auth.signOut({ global: true }); // revokes all sessions
 import { useDescope } from '@descope/react-sdk';
 const { logout } = useDescope();
 await logout(); // revokes current session's refresh token
-// Global sign-out: descopeClient.management.user.logout(userId) on the backend
+// Global sign-out (all of the user's sessions): on the backend, descopeClient.management.user.logoutUserByUserId(userId)
 ```
 
 Replace protected routes:
@@ -490,8 +490,8 @@ const PrivateRoute = ({ children }) => {
 
 **Notes:**
 - `Auth.forgotPassword()`, `Auth.confirmSignUp()`, `Auth.resendSignUp()`, `Auth.confirmForgotPassword()` — remove entirely. These flows are handled inside the Descope Flow component.
-- `Auth.changePassword()` → `descopeClient.password.update(loginId, newPassword)` (backend management call).
-- `user.attributes.email` → `user.email`; `user.attributes['custom:*']` → `user.customAttributes['*']`; `user.username` → `user.userId` or `session.token.sub`.
+- `Auth.changePassword()` → let the user change it in a Descope Flow (for example a password-update flow, or the user profile widget). `descopeClient.password.update(loginId, newPassword, refreshToken)` is an end-user call that needs the user's refresh token, not a management call. For an admin reset, use the management password methods (`management.user.setTemporaryPassword` / `setActivePassword`); confirm the signatures via the Descope MCP.
+- `user.attributes.email` → `user.email`; `user.attributes['custom:*']` → `user.customAttributes['*']`; `user.username` → `user.userId` or `claims.sub` from `useSession()`.
 - `Hub.listen` listeners for `signIn`/`signOut` are no longer needed — `isAuthenticated` from `useSession()` is reactive.
 
 ---
@@ -851,24 +851,32 @@ await client.send(new AdminUserGlobalSignOutCommand({ UserPoolId: '...', Usernam
 // After (Descope)
 await descopeClient.management.user.load(loginId);
 await descopeClient.management.user.setRoles(loginId, ['admin']);
-await descopeClient.management.user.logout(userId);
+await descopeClient.management.user.logoutUser(loginId); // or logoutUserByUserId(userId)
 ```
 
 Dual-validation middleware (deploy during cutover when both token types circulate):
 ```js
+const DESCOPE_PROJECT_ID = process.env.DESCOPE_PROJECT_ID;
+// Pool IDs start with their region (us-east-1_XXXXXXXXX), so the issuer can be built from the pool ID alone
+const COGNITO_POOL_ID = process.env.COGNITO_USER_POOL_ID;
+const COGNITO_ISSUER = `https://cognito-idp.${COGNITO_POOL_ID.split('_')[0]}.amazonaws.com/${COGNITO_POOL_ID}`;
+
 async function verifyAnyToken(req, res, next) {
   const token = req.headers.authorization?.split('Bearer ')[1];
   if (!token) return res.status(401).json({ error: 'Unauthorized' });
 
+  // Peek at the unverified issuer only to pick a verifier; each verifier does the real check.
+  // Compare against the exact expected issuers. Substring checks miss regional hosts
+  // (cognito-idp.us-east-1.amazonaws.com, api.euc1.descope.com) and custom domains.
   const unverifiedIss = JSON.parse(
     Buffer.from(token.split('.')[1], 'base64url').toString()
   ).iss ?? '';
 
   try {
-    if (unverifiedIss.includes('api.descope.com')) {
+    if (unverifiedIss === DESCOPE_PROJECT_ID || unverifiedIss.endsWith(`/${DESCOPE_PROJECT_ID}`)) {
       const authInfo = await descopeClient.validateSession(token);
       req.user = { ...authInfo.token, source: 'descope' };
-    } else if (unverifiedIss.includes('cognito-idp.amazonaws.com')) {
+    } else if (unverifiedIss === COGNITO_ISSUER) {
       const payload = await cognitoVerifier.verify(token);
       req.user = { sub: payload.sub, email: payload.email, source: 'cognito' };
     } else {
@@ -954,7 +962,7 @@ def profile():
     return jsonify({'id': request.user['sub'], 'email': request.user.get('email')})
 ```
 
-**Dual-validation (cutover)**: same `iss`-peek pattern as the Node.js section above — base64-decode the JWT payload, read `iss`, route to `descope_client.validate_session()` or `cognitojwt.decode()` accordingly. Add `'source': 'descope'` / `'source': 'cognito'` to `request.user` for log monitoring.
+**Dual-validation (cutover)**: same `iss`-peek pattern as the Node.js section above — base64-decode the JWT payload, read `iss`, compare it to the exact expected issuers (not a substring), route to `descope_client.validate_session()` or `cognitojwt.decode()` accordingly. Add `'source': 'descope'` / `'source': 'cognito'` to `request.user` for log monitoring.
 
 User management:
 ```python
@@ -969,7 +977,7 @@ cognito.admin_user_global_sign_out(UserPoolId=pool_id, Username=email)
 resp = descope_client.mgmt.user.load(login_id='user@example.com')
 resp_by_id = descope_client.mgmt.user.load_by_user_id(user_id='U2abc...')
 descope_client.mgmt.user.set_roles(login_id='user@example.com', roles=['admin'])
-descope_client.mgmt.user.logout_user(user_id='U2abc...')
+descope_client.mgmt.user.logout_user_by_user_id(user_id='U2abc...')  # or logout_user(login_id=...)
 ```
 
 **Notes:**
@@ -1027,23 +1035,51 @@ The tool automatically: converts Cognito User Groups → Descope Roles, imports 
    }
    ```
 
-2. **If App Client secret is present** (`COGNITO_CLIENT_SECRET` in env files), deploy a proxy:
+2. **If App Client secret is present** (`COGNITO_CLIENT_SECRET` in env files), deploy a proxy and point the Descope Connector at it instead of Cognito. The proxy checks passwords, so lock it down:
+   - Accept only requests from the Descope Connector: require a shared secret in a header that the Connector sends (stored as a Connector secret, compared in constant time).
+   - Rate-limit by IP and by username, and never log request bodies or passwords.
+   - Return only the outcome to the Flow. Never pass Cognito's access, ID or refresh tokens back.
    ```js
    const crypto = require('crypto');
-   function getSecretHash(username) {
-     return crypto.createHmac('sha256', process.env.COGNITO_CLIENT_SECRET)
-       .update(username + process.env.COGNITO_APP_CLIENT_ID)
-       .digest('base64');
-   }
-   // Compute SECRET_HASH and add to AuthParameters before proxying to Cognito
-   ```
-   Point the Descope Connector at the proxy URL instead of Cognito directly.
+   const { CognitoIdentityProviderClient, InitiateAuthCommand } = require('@aws-sdk/client-cognito-identity-provider');
+   const cognito = new CognitoIdentityProviderClient({ region: process.env.COGNITO_REGION });
+   // rateLimit: any per-IP and per-username limiter, e.g. express-rate-limit
 
-3. Build the JIT Flow in Descope Console:
-   - Check if user exists in Descope → if yes, skip Cognito and use normal sign-in
-   - For new users: collect email + password → call Cognito Connector
-   - On Cognito success: provision user in Descope → set `freshlyMigrated = false`
-   - On Cognito failure: route to magic link or OTP (also handles `FORCE_CHANGE_PASSWORD` users)
+   const secretHash = (username) => crypto
+     .createHmac('sha256', process.env.COGNITO_CLIENT_SECRET)
+     .update(username + process.env.COGNITO_APP_CLIENT_ID)
+     .digest('base64');
+
+   app.post('/cognito-check', rateLimit, async (req, res) => {
+     const sent = Buffer.from(req.get('x-migration-secret') ?? '');
+     const expected = Buffer.from(process.env.MIGRATION_PROXY_SECRET);
+     if (sent.length !== expected.length || !crypto.timingSafeEqual(sent, expected)) {
+       return res.status(401).end();
+     }
+     const { username, password } = req.body;
+     try {
+       const out = await cognito.send(new InitiateAuthCommand({
+         ClientId: process.env.COGNITO_APP_CLIENT_ID,
+         AuthFlow: 'USER_PASSWORD_AUTH',
+         AuthParameters: { USERNAME: username, PASSWORD: password, SECRET_HASH: secretHash(username) },
+       }));
+       // Correct temporary password for a FORCE_CHANGE_PASSWORD user: 200 with a challenge, no tokens
+       if (out.ChallengeName === 'NEW_PASSWORD_REQUIRED') return res.json({ result: 'new_password_required' });
+       if (out.AuthenticationResult) return res.json({ result: 'ok' });
+       return res.json({ result: 'failed' }); // MFA or other challenge: fall back to another method
+     } catch {
+       return res.json({ result: 'failed' }); // wrong password, unknown user, disabled user
+     }
+   });
+   ```
+   Even without a client secret, a proxy like this is the safer choice: it keeps Cognito tokens out of the Flow and gives one place to rate-limit.
+
+3. Build the JIT Flow in Descope Console. Branch on whether the user's **password** has been migrated, not on whether the user exists. After a bulk import every user exists in Descope but has no Descope password, so a "user exists → normal sign-in" branch would skip Cognito for everyone and break password continuity.
+   - The import marks every user `passwordMigrated = false` (create this custom attribute before importing). Users who sign up after cutover start as `true`.
+   - Collect email + password → if the user is missing or `passwordMigrated` is `false`, call the Cognito Connector; otherwise use normal Descope password sign-in.
+   - Cognito says the password is correct (`AuthenticationResult` present): create the user if missing, set that password in Descope, and set `passwordMigrated = true`.
+   - Cognito answers with a `NEW_PASSWORD_REQUIRED` challenge (HTTP 200, no tokens): the temporary password was correct but this is a `FORCE_CHANGE_PASSWORD` user. Route to a set-new-password screen, save it in Descope, and set `passwordMigrated = true`. Don't complete the challenge in Cognito.
+   - Cognito rejects the password: show the error, and offer magic link or OTP as a fallback.
 
 ---
 
@@ -1259,7 +1295,7 @@ DESCOPE_MANAGEMENT_KEY=Kxxx...           # Only for admin/management operations
 - [ ] Remove Amplify/Cognito packages; install Descope SDK
 - [ ] Replace `Amplify.configure()` with `<AuthProvider projectId="...">`
 - [ ] Replace `Auth.currentAuthenticatedUser()` / `getCurrentUser()` with `useSession()` + `useUser()`
-- [ ] Replace `Auth.currentSession()` / `fetchAuthSession()` with `session.token` from `useSession()`
+- [ ] Replace `Auth.currentSession()` / `fetchAuthSession()` with `sessionToken` from `useSession()`
 - [ ] Replace `<Authenticator>` / custom sign-in forms with `<Descope flowId="sign-up-or-in" />`
 - [ ] Replace `Auth.signOut()` with `logout()` from `useDescope()`
 - [ ] Remove all `Hub.listen('auth', ...)` listeners

@@ -185,7 +185,7 @@ Record the answers in the architecture model and use them throughout:
 - **Low-code preferred**: Recommend Console-based flow configuration, Descope User Management Widget, and SSO Setup Suite wherever possible over programmatic equivalents.
 - **User volume** — every plan must recommend a strategy for the bucket chosen:
   - **Test/demo only**: no import. Recreate the test users in Descope with a seed script (see "Cognito tooling during the transition" in Phase 5).
-  - **Under 50k**: import users with the Descope migration tool (keeps attributes, groups and the Cognito `sub`). For passwords, recommend **JIT migration** via a Generic HTTP Connector when password continuity matters (Cognito stays up for a transition window; an App Client with a secret needs the `SECRET_HASH` handling in `references/implementation-guide.md`), otherwise a password reset or passwordless sign-in on first login. No CSM involvement needed.
+  - **Under 50k**: import users with the Descope migration tool (keeps attributes, groups and the Cognito `sub`). For passwords, recommend **JIT migration** via a Generic HTTP Connector when password continuity matters (Cognito stays up for a transition window; an App Client with a secret needs the `SECRET_HASH` handling in `references/implementation-guide.md`). When users are imported first, the JIT Flow must branch on a `passwordMigrated` custom attribute set to `false` by the import, not on whether the user exists, or no imported user ever reaches the Cognito check. Otherwise a password reset or passwordless sign-in on first login. No CSM involvement needed.
   - **50k or more**: same as above, plus flag early that they should reach out to their Descope CSM to coordinate the migration cutover, and consider a preemptive Lambda trigger to push users to Descope as they authenticate during the cutover window.
 
 > **Opportunistic Console/flows prompting (throughout all phases)**: Whenever you find server-side code that generates emails, initiates SSO, or manages user journeys, ask whether it could instead be handled by a Descope Flow or Console configuration. Flows can replace custom code for OTP delivery, magic links, password reset, SSO routing, MFA enrollment, and more. Ask before assuming code-based migration is required.
@@ -310,7 +310,7 @@ Map the following for each concept found:
 >
 > In the migration plan, under every SSO-related section, lead with: *"Descope's SSO Setup Suite handles this configuration through the Console with no code changes required. If you need automated/programmatic SSO provisioning, the management SDK can also do this — see below."*
 
-**Domain verification and org routing**: If the codebase reads `session.user.org_id` for domain-based routing, map this to `token.dct` (domain claim) in Descope JWTs. Flag this field change explicitly in the concept mapping table and in Section 6 (Code-Level Changes) of the migration plan.
+**Domain verification and org routing**: If the codebase reads `session.user.org_id`, map the org to a Descope Tenant. The tenant ID is then in `dct` (the user's currently selected tenant ID, not a domain) and in the `tenants` claim. Don't compare `dct` with email domains: routing a user to a tenant by email domain comes from the tenant's configured domains and SSO settings. Flag this field change explicitly in the concept mapping table and in Section 6 (Code-Level Changes) of the migration plan.
 
 ### MFA Enrollment
 
