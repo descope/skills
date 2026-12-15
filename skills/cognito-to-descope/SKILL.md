@@ -81,7 +81,9 @@ Required env vars:
 
 > **Never decode the JWT manually on the backend** (e.g., `Buffer.from(token.split('.')[1], 'base64')`) as a substitute for validation. Manual decoding skips signature verification. The only exception is peeking at the `iss` claim for dual-validation routing during cutover — and even then the token must still be fully verified afterward.
 
-> **AWS API Gateway JWT authorizers**: If the codebase uses an API Gateway with a Cognito JWT authorizer, note that API Gateway's native JWT authorizer is not Cognito-specific — it validates any JWT against a configurable issuer and audience. Descope tokens can be accepted by the same authorizer by updating the issuer URL to `https://api.descope.com/<DESCOPE_PROJECT_ID>` and the audience to the Descope Project ID. Descope also provides an AWS API Gateway JWT Template in the Console that shapes the token claims to match what your Gateway and downstream Lambdas expect. This is usually simpler than replacing the authorizer entirely.
+> **AWS API Gateway authorizers**: Check which API type the Cognito authorizer is on.
+> - **HTTP API** (JWT authorizer, e.g. `HttpUserPoolAuthorizer`): the JWT authorizer is not Cognito-specific, so keep it. First apply the **AWS API Gateway** JWT Template (Project Settings → JWT Templates): Descope doesn't set `aud` by default, and without a template `iss` may be the bare Project ID, which a JWT authorizer can't use. Then set the authorizer's issuer to the `iss` copied from a real session token issued after the change (for example `https://api.descope.com/<DESCOPE_PROJECT_ID>`) and its audience to the Descope Project ID.
+> - **REST API** (`COGNITO_USER_POOLS` authorizer, `CognitoUserPoolsAuthorizer`): REST APIs have no JWT authorizer type. Replace it with a Lambda authorizer that validates the token with the Descope SDK.
 
 ### Next.js client/server split
 
@@ -117,7 +119,7 @@ async function handleProfileSave(formData: FormData) {
 }
 ```
 
-> **Note**: `appClient.updateSession()` (Cognito/NextAuth pattern) has no direct server-side equivalent in Descope. The correct pattern is either: (a) call `useDescope().refresh()` client-side after the server action returns, or (b) accept a brief lag (≤5 min) until the next automatic session refresh. Plan profile-editing pages as client components when immediate token claim updates are required.
+> **Note**: `appClient.updateSession()` (Cognito/NextAuth pattern) has no direct server-side equivalent in Descope. The correct pattern is either: (a) call `useDescope().refresh()` client-side after the server action returns, or (b) accept a lag until the next automatic session refresh (at most the Session Token Timeout set in Project Settings → Session Management). Plan profile-editing pages as client components when immediate token claim updates are required.
 
 ---
 
@@ -166,7 +168,7 @@ Do not continue until this step is resolved. Then ask the pre-migration discover
 
 Before beginning Phase 1 analysis, use the **AskUserQuestion** tool to ask the following questions. These answers shape the entire migration plan — ask them all in a single prompt so the user can respond in one go.
 
-Questions 1, 2 and 4 are **required** — always ask them. Question 3 may be skipped only when no SSO is in use. `AskUserQuestion` takes at most four questions per call, so any question you add (tenancy, Descope project, password handling) goes in a **second** call — never drop a required question to make room.
+Questions 1, 2 and 4 are **required** — always ask them. Ask question 3 too unless the user has already said they have no enterprise SSO: these questions come before the codebase scan, so you can't tell yet whether SSO is in use. `AskUserQuestion` takes at most four questions per call, so any question you add (tenancy, Descope project, password handling) goes in a **second** call — never drop a required question to make room.
 
 ```
 I have a few quick questions before diving into the analysis — your answers will shape the migration plan:
@@ -185,12 +187,10 @@ Record the answers in the architecture model and use them throughout:
 - **Low-code preferred**: Recommend Console-based flow configuration, Descope User Management Widget, and SSO Setup Suite wherever possible over programmatic equivalents.
 - **User volume** — every plan must recommend a strategy for the bucket chosen:
   - **Test/demo only**: no import. Recreate the test users in Descope with a seed script (see "Cognito tooling during the transition" in Phase 5).
-  - **Under 50k**: import users with the Descope migration tool (keeps attributes, groups and the Cognito `sub`). For passwords, recommend **JIT migration** via a Generic HTTP Connector when password continuity matters (Cognito stays up for a transition window; an App Client with a secret needs the `SECRET_HASH` handling in `references/implementation-guide.md`). When users are imported first, the JIT Flow must branch on a `passwordMigrated` custom attribute set to `false` by the import, not on whether the user exists, or no imported user ever reaches the Cognito check. Otherwise a password reset or passwordless sign-in on first login. No CSM involvement needed.
-  - **50k or more**: same as above, plus flag early that they should reach out to their Descope CSM to coordinate the migration cutover, and consider a preemptive Lambda trigger to push users to Descope as they authenticate during the cutover window.
+  - **Under 50k**: import users with the Descope migration tool. It keeps standard and `custom:*` attributes, turns groups into roles, and stores the Cognito `sub` and username in custom attributes named `sub` and `username`, which must be created in Descope before the import. Its limits (email-only login IDs, every user activated regardless of status, every group becomes a project-level role, no tenant logic) are in `references/implementation-guide.md`. For passwords, recommend **JIT migration** via a Generic HTTP Connector when password continuity matters (Cognito stays up for a transition window; the App Client must allow `ALLOW_USER_PASSWORD_AUTH`, and an App Client with a secret needs the `SECRET_HASH` handling in `references/implementation-guide.md`). The JIT Flow calls Cognito when the user is missing or a `passwordMigrated` custom attribute is not `true`. The import never sets that attribute, so treat unset as not migrated; branching on whether the user exists would mean no imported user ever reaches the Cognito check. Otherwise a password reset or passwordless sign-in on first login. No CSM involvement needed.
+  - **50k or more**: same as above, plus flag early that they should reach out to their Descope CSM to coordinate the migration cutover. A Cognito Post authentication trigger can also create each user in Descope as they sign in during the cutover window (user record only: no trigger receives the password, so password continuity still needs JIT).
 
 > **Opportunistic Console/flows prompting (throughout all phases)**: Whenever you find server-side code that generates emails, initiates SSO, or manages user journeys, ask whether it could instead be handled by a Descope Flow or Console configuration. Flows can replace custom code for OTP delivery, magic links, password reset, SSO routing, MFA enrollment, and more. Ask before assuming code-based migration is required.
-
----
 
 ---
 
@@ -292,7 +292,7 @@ If the current behavior lets one organization's admin act on another organizatio
 
 Map the following for each concept found:
 
-- **Core identity concepts**: User Pool, App Client, User Pool Groups (resolve to Roles vs. Tenants using the decision rule above), custom attributes, `cognito:sub`, `cognito:username`, `cognito:groups`
+- **Core identity concepts**: User Pool, App Client, User Pool Groups (resolve to Roles vs. Tenants using the decision rule above), custom attributes, `sub`, `cognito:username`, `cognito:groups`
 - **Authentication methods**: Email+password, MFA (TOTP/SMS), Hosted UI, social providers, SAML (single and multi-tenant), custom auth challenges, client credentials (M2M), device tracking
 - **Token and session model**: issuer change, audience change, claims that change / disappear / are added, validation SDK changes, session refresh
 - **Lambda triggers → Descope equivalents**: query MCP for each trigger found in Phase 1; map to Flow conditions, webhooks, JWT Templates, or custom Flow steps
@@ -303,14 +303,16 @@ Map the following for each concept found:
 
 > **Value prop**: Before mapping any SAML or OIDC SSO pattern to programmatic SDK calls (`management.sso.configureOIDCSettings()`, `management.sso.configureSAMLSettings()`, etc.), always present the **Descope SSO Setup Suite** as the recommended path.
 >
-> The SSO Setup Suite lets admins configure SAML/OIDC connections through a guided no-code UI in the Descope Console — no code deployment required. This is especially valuable for B2B apps where each customer org manages their own IdP.
+> The SSO Setup Suite is a self-service portal where a customer's IT admin configures their own SAML/OIDC connection (and SCIM) for their tenant. You open it with a generated link from the tenant's page in the Console, the Tenant Profile widget, or the SDK — no code deployment required. This is especially valuable for B2B apps where each customer org manages their own IdP. It is a paid-plan feature: say so when you recommend it.
 >
-> - **When to recommend SSO Setup Suite**: Any time Cognito SAML federation, Cognito Identity Platform OIDC, or `management.sso.*` calls are detected.
+> Enterprise SSO in Descope always lives on a tenant, even with a single IdP: map each SAML/OIDC connection to a Tenant with an SSO configuration.
+>
+> - **When to recommend SSO Setup Suite**: Any time Cognito SAML or OIDC identity providers, or `management.sso.*` calls are detected.
 > - **When programmatic config is still needed**: If SSO connections must be created/updated via API (e.g., automated provisioning in a multi-tenant onboarding flow), document both options and let the user choose.
 >
 > In the migration plan, under every SSO-related section, lead with: *"Descope's SSO Setup Suite handles this configuration through the Console with no code changes required. If you need automated/programmatic SSO provisioning, the management SDK can also do this — see below."*
 
-**Domain verification and org routing**: If the codebase reads `session.user.org_id`, map the org to a Descope Tenant. The tenant ID is then in `dct` (the user's currently selected tenant ID, not a domain) and in the `tenants` claim. Don't compare `dct` with email domains: routing a user to a tenant by email domain comes from the tenant's configured domains and SSO settings. Flag this field change explicitly in the concept mapping table and in Section 6 (Code-Level Changes) of the migration plan.
+**Domain verification and org routing**: If the codebase reads an organization identifier (a `custom:tenant_id`-style attribute, an org-named group, or a claim added by a pre-token-generation Lambda), map the org to a Descope Tenant. The user's tenant IDs are then in the `tenants` claim. The currently selected tenant is in `dct` (a tenant ID, not a domain), which is set only when the user belongs to a single tenant or after `selectTenant(tenantId)` or the Switch Tenant flow component. Don't compare `dct` with email domains: routing a user to a tenant by email domain comes from the tenant's configured domains and SSO settings. Flag this field change explicitly in the concept mapping table and in Section 6 (Code-Level Changes) of the migration plan.
 
 ### MFA Enrollment
 
@@ -320,7 +322,7 @@ When MFA is detected (TOTP, SMS, or device-based), do not default to mapping it 
 2. If integrated: document MFA as a step inside the main "Sign-Up or In" flow in Descope.
 3. If separate: document as a dedicated sub-flow that the main flow invokes after initial authentication.
 
-> MFA enrollments (TOTP apps, SMS codes) **cannot be migrated**. All enrolled users must re-enroll after migration. Flag this prominently in Section 7 (Trade-offs, Considerations & Edge Cases).
+> **TOTP enrollments cannot be migrated** (Cognito doesn't export the seeds), so users with an authenticator app must re-enroll after migration. **SMS OTP carries over** for users whose phone number is imported as verified, which the migration tool does when Cognito's `phone_number_verified` is `true`; never mark unverified numbers verified. Flag both prominently in Section 7 (Trade-offs, Considerations & Edge Cases).
 
 **Reference**: `references/implementation-guide.md` for framework-specific before/after patterns and additional context per integration type.
 
@@ -423,7 +425,7 @@ Before we start making changes, I want to confirm a few things so the migration 
 Cognito keeps running until cutover is done (and through any JIT window). So during execution:
 - **Don't delete or rewrite Cognito-side artifacts**: Lambda triggers, IaC (SAM, CDK, CloudFormation, Terraform), and Cognito seed, admin or ops scripts. List them in the plan's decommission step instead.
 - **Add Descope equivalents alongside**, e.g. a new `seed-descope` script next to the Cognito seed script, not in place of it.
-- **Keep fixture data consistent.** If app data is keyed by the Cognito `sub` and you write a Descope dev seed, give seeded users the same mapping the real import uses (e.g. the migration tool's `cognitoSub` custom attribute), or state in the script and the plan that the mapping is left out and which records it orphans.
+- **Keep fixture data consistent.** If app data is keyed by the Cognito `sub` and you write a Descope dev seed, give seeded users the same mapping the real import uses (e.g. the migration tool's `sub` custom attribute, which holds the Cognito `sub`), or state in the script and the plan that the mapping is left out and which records it orphans.
 
 ### Execution principles
 
@@ -436,13 +438,14 @@ Cognito keeps running until cutover is done (and through any JIT window). So dur
 
 ### Execution order
 
-1. **Pre-flight**: Collect credentials (`DESCOPE_PROJECT_ID`, `DESCOPE_MANAGEMENT_KEY`, AWS keys, `COGNITO_USER_POOL_ID`). Back up all `.env` files.
-2. **User migration**: Run descope-migration dry run → confirm → live run (or deploy JIT flow).
-3. **Session cutover prep**: Deploy dual-validation middleware.
-4. **Package replacement**: Remove Cognito packages, install Descope SDK.
-5. **Environment variables**: Update `.env` files.
+1. **Pre-flight**: Confirm the Descope Project ID with the user. Ask the user to put secrets (`DESCOPE_MANAGEMENT_KEY`, AWS access keys) into the `.env` files themselves; never ask them to paste secrets into the chat. Back up all `.env` files.
+2. **User migration**: Create the custom attributes the import and JIT need (`sub`, `username`, `passwordMigrated`), then run the descope-migration dry run → confirm → live run (or deploy the JIT flow).
+3. **Install the Descope SDK** alongside the Cognito packages.
+4. **Session cutover prep**: Deploy dual-validation middleware (it still needs the Cognito verifier, e.g. `aws-jwt-verify`).
+5. **Environment variables**: Add the Descope variables to the `.env` files; keep the Cognito ones until decommission.
 6. **Code transformation**: Work through files from `migration-plan.md` in order.
 7. **Verification**: Re-scan for remaining Cognito references; produce final checklist.
+8. **After cutover and the JIT window**: Remove the dual-validation path, the Cognito packages and the Cognito env vars. List this in the plan's decommission step if it falls outside this session.
 
 ### Step format
 
@@ -480,7 +483,7 @@ Re-scan for remaining Cognito references:
 [list any found with file:line]
 ```
 
-**Full code reference for all execution steps**: `references/implementation-guide.md` — pre-flight questions, user migration commands, dual-validation middleware (Node.js + Python), package replacement, all code transformation patterns, env var handling, hosted UI/federation paths, and infrastructure changes.
+**Full code reference for all execution steps**: `references/implementation-guide.md` — user migration commands and tool limits, dual-validation middleware (Node.js + Python), package replacement, all code transformation patterns, env var handling, hosted UI/federation paths, and infrastructure changes.
 
 ---
 

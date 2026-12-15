@@ -18,7 +18,7 @@ Covers AWS Amplify v5/v6, React, Next.js, Node.js/Express, Python/Flask, and inf
 **Common Gotchas**
 - [Passwords cannot be exported from Cognito](#passwords-cannot-be-exported-from-cognito)
 - [FORCE_CHANGE_PASSWORD users](#force_change_password-users)
-- [cognito:groups is a JWT claim; Descope roles are not](#cognitogroups-is-a-jwt-claim-descope-roles-are-not)
+- [cognito:groups → roles claim (and use the SDK helper)](#cognitogroups--roles-claim-and-use-the-sdk-helper)
 - [cognito:username → sub](#cognitousername--sub)
 - [User claims differ — email and name not in Descope JWT by default](#user-claims-differ)
 - [Custom attributes need schema pre-creation](#custom-attributes-need-schema-pre-creation)
@@ -79,7 +79,7 @@ Cognito's auth model depends on which pattern the app uses:
 
 Descope supports both approaches:
 
-- **Embedded (recommended for most migrations)**: Use the `<Descope>` component to run the auth ceremony inside your app. You can use Descope-built Flows as the UI, or build your own custom UI using the Descope SDK while Flows handle the logic underneath. JWTs are stored in `DS` (session) and `DSR` (refresh) cookies. No redirect, no code exchange, no server-side callback route.
+- **Embedded (recommended for most migrations)**: Use the `<Descope>` component to run the auth ceremony inside your app. You can use Descope-built Flows as the UI, or build your own custom UI using the Descope SDK while Flows handle the logic underneath. Token storage depends on the SDK: the React SDK keeps the session token in localStorage by default (set `sessionTokenViaCookie` on `AuthProvider` to use the `DS` cookie) and puts the refresh token in the `DSR` cookie only when Project Settings → Session Management is set to "Manage in cookies"; the Next.js SDK uses the `DS` (session) and `DSR` (refresh) cookies. No redirect, no code exchange, no server-side callback route.
 - **Hosted page + Federated Apps (redirect path)**: Use Descope's hosted authentication page. Your app redirects users to Descope's hosted domain, which runs the Flow there, and redirects back with an authorization code — the same model as Cognito Hosted UI. This path is configured via Federated Applications in the Descope Console and suits cases where you need a fully hosted experience or are acting as an OIDC Authorization Server for external clients.
 
 Every Cognito→Descope migration:
@@ -108,7 +108,7 @@ Apps that use Cognito Hosted UI with PKCE can swap the Authorization Server to D
 ### Token differences
 
 - **Cognito**: Two tokens per session — an **ID token** (identity: `sub`, `email`, `cognito:username`, `cognito:groups`, custom attributes) and an **access token** (authorization: scopes, client). JWKS at `https://cognito-idp.{region}.amazonaws.com/{userPoolId}/.well-known/jwks.json`. Issuer: `https://cognito-idp.{region}.amazonaws.com/{userPoolId}`.
-- **Descope**: One **session token** (JWT) plus a **refresh token** (`DSR` cookie). JWKS at `https://api.descope.com/v2/keys/{projectId}`. Issuer: `https://api.descope.com/{projectId}` for standard flows. **Note**: the issuer URL changes when using Inbound Apps or MCP Auth — do not hardcode it. Use the Descope MCP (`docs_ask_question` or `ask-question-about-descope`) to confirm the correct issuer and JWKS endpoint for your specific setup before configuring any JWT authorizer or `iss` validation.
+- **Descope**: One **session token** (JWT) plus a **refresh token** (localStorage by default in the React SDK; the `DSR` cookie with the Next.js SDK or in "Manage in cookies" mode). JWKS at `https://api.descope.com/v2/keys/{projectId}`. **Issuer: never hardcode it.** Decode a real Descope session token from your project and copy its `iss`. Its form depends on the project's JWT settings: the bare project ID (`<projectId>`) by default in some projects, or a URL such as `https://api.descope.com/<projectId>` when an OIDC-style JWT Template such as **AWS API Gateway** is applied. Either way it ends with the project ID (also on a custom domain). Use that exact value when configuring any JWT authorizer or `iss` validation.
 
 Key claim differences:
 
@@ -118,10 +118,10 @@ Key claim differences:
 | Username | `cognito:username` | Not present; use `sub` |
 | Groups/roles | `cognito:groups` (array) | `roles` array (embedded by default) |
 | Permissions | Not a first-class concept | `permissions` array (embedded by default) |
-| Email | `email` | Not in JWT by default — add via [JWT Templates](https://docs.descope.com/management/jwt-templates) |
+| Email | `email` | Not in JWT by default — add via [JWT Templates](https://docs.descope.com/management/token/jwt-templates) |
 | Email verified | `email_verified` | Not in JWT by default; available on user object as `verifiedEmail` |
 | Tenant ID | Not a first-class concept | `dct` (active tenant ID), `tenants` (per-tenant roles/permissions object) |
-| Issuer | `https://cognito-idp.{region}.amazonaws.com/{poolId}` | `https://api.descope.com/{projectId}` |
+| Issuer | `https://cognito-idp.{region}.amazonaws.com/{poolId}` | Copy `iss` from a real token: the bare `{projectId}`, or a URL ending in it such as `https://api.descope.com/{projectId}`, depending on the JWT Template |
 | Audience | App Client ID | Not set by default; configure via JWT Templates if needed |
 
 ### Session management
@@ -144,7 +144,7 @@ Key claim differences:
 
 Cognito users with `UserStatus: FORCE_CHANGE_PASSWORD` have never completed their initial sign-in after admin creation. With JIT migration, Cognito doesn't reject their temporary password: it answers with HTTP 200 and a `NEW_PASSWORD_REQUIRED` challenge instead of tokens, so the Flow needs its own branch for that response (see [User migration commands and JIT setup](#user-migration-commands-and-jit-setup)). With a bulk import and no JIT, mark them with a `mustResetPassword` custom attribute set to `true` and route them through a password-set or magic-link step in your Descope Flow on first sign-in.
 
-**Before running the migration**, create the `mustResetPassword` custom attribute in Descope — either via Console → Users → Attributes, or via the Management API — so the field is not silently dropped during import. Once a user completes the reset step, update the attribute to `false` via a post-reset Connector or Scriptlet in the Flow.
+**Before running the migration**, create the `mustResetPassword` custom attribute in Descope — either via the Console (Users page → Custom Attributes tab), or via the Management API — so the field is not silently dropped during import. Once a user completes the reset step, update the attribute to `false` via a post-reset Connector or Scriptlet in the Flow.
 
 ### `cognito:groups` → `roles` claim (and use the SDK helper)
 
@@ -180,14 +180,14 @@ Cognito's `cognito:username` is a username string. Descope has no username conce
 
 ### User claims differ
 
-Descope's default session JWT contains `sub`, `amr`, `drn`, `tenants`, `roles`, and `permissions`. It does **not** include `email`, `name`, or `picture` unless added via [JWT Templates](https://docs.descope.com/management/jwt-templates). Configure a JWT Template before cutover — without it, all profile claim reads return `undefined` silently.
+Descope's default session JWT contains `sub`, `amr`, `drn`, `tenants`, `roles`, and `permissions`. It does **not** include `email`, `name`, or `picture` unless added via [JWT Templates](https://docs.descope.com/management/token/jwt-templates). Configure a JWT Template before cutover — without it, all profile claim reads return `undefined` silently.
 
 ### Custom attributes need schema pre-creation
 
-Cognito custom attributes (`custom:department`, `custom:role`, etc.) migrate to Descope custom attributes. Descope requires the attribute schema to be defined **before** importing users with those attributes — otherwise the batch import will silently drop those fields. You can create the schema in two ways:
+Cognito custom attributes (`custom:department`, `custom:role`, etc.) migrate to Descope custom attributes. Descope requires the attribute schema to be defined **before** importing users with those attributes — otherwise the batch import will silently drop those fields. The Descope migration tool auto-creates schema only for `custom:*` attributes (names keep the `custom:` prefix). It also stores each user's Cognito `sub` and `Username` in custom attributes named `sub` and `username`, which it does **not** create: add `sub` and `username` (String) yourself before importing, or they are dropped. You can create the schema in two ways:
 
-- **Console**: Console → Users → Attributes → add each attribute manually.
-- **Management API**: use the `customAttributes.set` method in the Descope management SDK to create attribute definitions programmatically — useful if you have many attributes or want this step scripted as part of a repeatable migration pipeline. Consult the Descope MCP (`docs_ask_question` or `ask-question-about-descope`: "create custom attribute schema management API") for the exact method signature.
+- **Console**: Users page → Custom Attributes tab → add each attribute manually.
+- **Management API**: call the REST endpoint `POST /v1/mgmt/user/customattribute/create` to create attribute definitions programmatically — useful if you have many attributes or want this step scripted as part of a repeatable migration pipeline. There is no `customAttributes.set` SDK method.
 
 ### Amplify v5 vs v6 APIs differ significantly
 
@@ -214,9 +214,9 @@ If a Cognito App Client has a client secret, the `USER_PASSWORD_AUTH` flow requi
 
 ### Hosted UI redirect flows
 
-Apps using Cognito Hosted UI with OAuth PKCE (triggered by `Auth.federatedSignIn()` or an `oauth: {}` block in `Amplify.configure`) have a redirect-based auth flow. Descope Flows are embedded by default. Options:
+Apps using Cognito Hosted UI with OAuth PKCE (triggered by `Auth.federatedSignIn()` in Amplify v5, `signInWithRedirect()` in Amplify v6, or an `oauth: {}` block in `Amplify.configure`) have a redirect-based auth flow. Descope Flows are embedded by default. Options:
 
-- **Embedded (recommended)**: Remove the `oauth:` config block. Replace the login trigger with `<Descope flowId="sign-up-or-in" />`. Add original `redirectSignIn` URLs to Console → Project Settings → Allowed Redirect URLs.
+- **Embedded (recommended)**: Remove the `oauth:` config block. Replace the login trigger with `<Descope flowId="sign-up-or-in" />`. Add the domains of the original `redirectSignIn` URLs to Approved Domains (Console → Project Settings → General → Security). Approved Domains takes domains, not full redirect URLs.
 - **Redirect (OIDC path)**: Keep existing redirect client code, swap the Authorization Server endpoint to Descope. See [Hosted UI and federation paths](#hosted-ui-and-federation-paths).
 
 If Cognito Hosted UI was acting as an **OAuth Authorization Server for external clients** (other apps redirected to your Cognito domain for authorization), configure Descope as an OIDC Application in the Console and update external clients' authorization endpoint URLs.
@@ -243,14 +243,14 @@ await refresh();
 
 Alternatively, subscribe to auth state changes via the [auth-helpers event system](https://docs.descope.com/client-sdk/auth-helpers#handling-authentication-state-changes) if session updates can originate from multiple places (admin role grant, tenant assignment, profile edit).
 
-For server-side claim updates without waiting for a client refresh: `POST /v1/mgmt/user/jwt/update`. The user's next token refresh picks up the new claims.
+`POST /v1/mgmt/user/jwt/update` does not persist claims for future refreshes: it returns an updated JWT that your backend must hand back to the client, and the next refresh issues a token without those claims. For claims that should stay on every token, configure them in a [JWT Template](https://docs.descope.com/management/token/jwt-templates) (or the Custom Claims flow action) and call `refresh()` to pick them up.
 
 ### Logout requires two steps
 
 Descope logout requires two explicit actions:
 
 1. Call `descopeClient.logout(refreshToken)` (server-side) or `sdk.logout()` (client-side) to invalidate the refresh token on Descope's servers.
-2. Clear the `DS` and `DSR` cookies.
+2. Clear the locally stored tokens. With the React SDK, `logout()` clears its localStorage tokens and the `DS` cookie (if `sessionTokenViaCookie` is set); in "Manage in cookies" mode the `DSR` cookie is httpOnly, so only `logout()` can clear it. With a server that sets its own `DS`/`DSR` cookies (Next.js, Express), clear them in the logout response.
 
 Clearing cookies without calling logout → the refresh token stays valid. Calling logout without clearing cookies → the client holds a stale session that confuses auth-state hooks.
 
@@ -264,11 +264,11 @@ During a gradual rollout where both Cognito and Descope tokens may be in circula
 
 ### Social login / federated identity
 
-Cognito Social Connections (Google, Facebook, Apple via Hosted UI or `Auth.federatedSignIn({ provider: 'Google' })`) map to Descope [social auth methods](https://docs.descope.com/authentication/social):
+Cognito Social Connections (Google, Facebook, Apple via Hosted UI, `Auth.federatedSignIn({ provider: 'Google' })` in Amplify v5, or `signInWithRedirect({ provider: 'Google' })` in Amplify v6) map to Descope [social auth methods](https://docs.descope.com/auth-methods/oauth):
 
-1. Configure each provider in Console → Authentication → Social.
+1. Configure each provider in Console → Authentication Methods → Social Login.
 2. Add the provider to the Sign-Up or In Flow.
-3. Replace `Auth.federatedSignIn({ provider: 'Google' })` calls with `<Descope flowId="sign-up-or-in" />` — configured providers render automatically.
+3. Replace `Auth.federatedSignIn({ provider: 'Google' })` / `signInWithRedirect({ provider: 'Google' })` calls with `<Descope flowId="sign-up-or-in" />` — configured providers render automatically.
 
 **Social OAuth callback URL** (register with each provider): `https://api.descope.com/v1/oauth/callback`
 
@@ -276,7 +276,7 @@ Cognito Social Connections (Google, Facebook, Apple via Hosted UI or `Auth.feder
 
 ### RBAC: Cognito User Groups → Descope Roles
 
-Cognito User Groups used for capabilities (`admin`, `editor`, `read-only`) map to **Descope Roles**. The migration tool automatically converts them during user import.
+Cognito User Groups used for capabilities (`admin`, `editor`, `read-only`) map to **Descope Roles**. The migration tool automatically converts them during user import. It converts **every** group into a project-level role, including groups that represent organizations, so decide how to handle org groups before running it.
 
 Cognito User Groups used as **organization identifiers** (`acme-corp`, `tenant_123`, a UUID) may map to **Descope Tenants** instead. See [Multi-tenancy](#multi-tenancy) below.
 
@@ -304,9 +304,9 @@ const canWrite = descopeClient.validatePermissions(authInfo, ['content:write']);
 
 **Key difference**: Cognito's `cognito:groups` is a flat array. Descope's `tenants` is a nested object: `{ "tenantId": { "roles": [...], "permissions": [...] } }`. Use `dct` when you only need the active tenant ID; use `tenants` when you need per-tenant roles.
 
-Switching active tenants does not require re-authentication — implement it client-side (e.g., an `active_tenant` cookie) and read the active tenant from the `tenants` object in the JWT.
+Switching active tenants does not require re-authentication — call `selectTenant(tenantId)` from the SDK (or use the Switch Tenant flow component) to set `dct` on the session, rather than tracking the active tenant in your own cookie. `dct` is set only when the user belongs to a single tenant (with auto-set) or after `selectTenant(tenantId)` / the Switch Tenant component; otherwise it is absent.
 
-When a user is added to a new tenant via the Management SDK, the existing JWT is stale — the `tenants` claim was set at login and doesn't include the new tenant. The user must re-authenticate to get an updated JWT.
+When a user is added to a new tenant via the Management SDK, the existing JWT is stale — the `tenants` claim doesn't include the new tenant yet. Call `refresh()` (see [Session refresh after profile changes](#session-refresh-after-profile-changes)) to pick up the new tenant membership; re-authentication is not required.
 
 **Finding a user's tenants**: use `management.user.load(loginId)` and read `.userTenants` — it lists only that user's tenants. Avoid `management.tenant.loadAll()` + client-side filter; it scans every tenant in the project.
 
@@ -315,11 +315,11 @@ When a user is added to a new tenant via the Management SDK, the existing JWT is
 | Cognito Lambda Trigger | Descope Equivalent |
 |---|---|
 | Pre Sign-up | Flow condition or HTTP Connector for blocklist / domain validation |
-| Post Confirmation | Post-login webhook or Flow step after sign-up success |
-| Pre Token Generation | [JWT Templates](https://docs.descope.com/management/jwt-templates) — customize claims in the issued JWT |
+| Post Confirmation | Connector or action after Create User in the sign-up branch of the Flow |
+| Pre Token Generation | [JWT Templates](https://docs.descope.com/management/token/jwt-templates) for static or attribute-based claims; a Connector step followed by the Custom Claims flow action for live lookups |
 | Custom Authentication | Custom Flow with conditional branching + HTTP Connectors |
-| Post Authentication | Webhook on successful login event |
-| User Migration | JIT migration via Generic HTTP Connector |
+| Post Authentication | Connector step after sign-in in the Flow |
+| User Migration | JIT migration via Generic HTTP Connector. Note: this Cognito trigger pulls users into Cognito from a legacy store, so users it hasn't migrated yet are not in Cognito or its export |
 | Verify Auth Challenge | Custom Flow step |
 | Define Auth Challenge | Custom Flow with conditional branching |
 
@@ -327,9 +327,11 @@ When a user is added to a new tenant via the Management SDK, the existing JWT is
 
 ### MFA enrollment
 
-MFA enrollment is managed through Flows, not the Management SDK — there is no `createEnrollmentTicket()` equivalent. Add an MFA step to the Sign-Up or In Flow in the Console; users enroll in-browser.
+MFA enrollment is managed through Flows, not app code — Cognito's client-side enrollment calls (`AssociateSoftwareToken` / `VerifySoftwareToken`, Amplify v5 `Auth.setupTOTP()`, Amplify v6 `setUpTOTP()` / `updateMFAPreference()`) have no SDK equivalent to port. Add an MFA step to the Sign-Up or In Flow in the Console; users enroll in-browser.
 
-**MFA enrollments do not migrate.** All users who had TOTP or SMS MFA enabled in Cognito must re-enroll after migration. Plan user communication before cutover.
+**MFA migration:**
+- **TOTP does not migrate.** Cognito doesn't export TOTP seeds, so users who had TOTP MFA must re-enroll after migration. Plan user communication before cutover.
+- **SMS OTP carries over** for users whose phone number is imported as verified (`phone_number_verified = true` in Cognito). Never mark unverified numbers as verified.
 
 Factor deletion SDK support:
 - Passkeys: `descopeClient.management.user.removeAllPasskeys(loginId)` — SDK-supported
@@ -340,20 +342,20 @@ Factor deletion SDK support:
 
 **Full migration** (bulk import — users reset password or go passwordless on first sign-in):
 
-Cognito does not expose password hashes. All migrated users must use magic link, OTP, or set a new password on first sign-in. Mark them with a `freshlyMigrated` custom attribute to trigger this step in the Descope Flow. If JIT runs alongside the import, use `passwordMigrated` instead (see the JIT Flow steps).
+Cognito does not expose password hashes. All migrated users must use magic link, OTP, or set a new password on first sign-in. Mark them with a `freshlyMigrated` custom attribute to trigger this step in the Descope Flow. If JIT runs alongside the import, use the `passwordMigrated` Boolean attribute instead (see the JIT Flow steps). The import tool does not set `passwordMigrated`, so imported users have it unset, which the JIT Flow treats as not migrated.
 
 **JIT migration** (preserves passwords — recommended when password continuity matters):
 
-Keep Cognito running during a transition window. On each user's first Descope sign-in, a Generic HTTP Connector checks their password against Cognito in real time, then the Flow creates the user if needed and saves the password in Descope. This works whether or not users were bulk-imported first: the Flow branches on a `passwordMigrated` attribute, not on whether the user exists. See [User migration commands and JIT setup](#user-migration-commands-and-jit-setup).
+Keep Cognito running during a transition window. On each user's first Descope sign-in, a Generic HTTP Connector checks their password against Cognito in real time, then the Flow creates the user if needed and saves the password in Descope. This works whether or not users were bulk-imported first: the Flow calls Cognito when the user is missing **or** `passwordMigrated` is not `true` (unset counts as not migrated). See [User migration commands and JIT setup](#user-migration-commands-and-jit-setup).
 
-**User ID mapping**: Cognito `sub` values and Descope `sub` values are different UUIDs. The migration tool stores the original Cognito `sub` as a `cognitoSub` custom attribute in Descope. If Cognito `sub` is used as a database foreign key, a DB remapping script is needed after migration.
+**User ID mapping**: Cognito `sub` values and Descope `sub` values are different UUIDs. The migration tool stores the original Cognito `sub` and `Username` in Descope custom attributes named `sub` and `username`. It does not create those attributes, so create both (String) in Descope before importing, along with `passwordMigrated` (Boolean) if you use JIT. If Cognito `sub` is used as a database foreign key, a DB remapping script is needed after migration.
 
 ### M2M: client credentials → Descope Access Keys
 
 | Cognito | Descope |
 |---|---|
 | App Client with `client_credentials` grant | Access Key in Console → Company → Access Keys |
-| `POST /oauth2/token` with `grant_type=client_credentials` | `descopeClient.auth.exchangeAccessKey(accessKey)` |
+| `POST /oauth2/token` with `grant_type=client_credentials` | `descopeClient.exchangeAccessKey(accessKey)` |
 | Token scoped to `audience` | JWT with tenant/role claims (configure via Access Key settings) |
 | Token validated via JWKS | Token validated via `descopeClient.validateSession()` — same as user tokens |
 
@@ -362,10 +364,10 @@ Keep Cognito running during a transition window. On each user's first Descope si
 **Compile first — no env vars needed.** Run `npx tsc --noEmit` (or `go build ./...`, etc.) immediately after code changes, before setting env vars or starting the server. Do not treat the migration as done until this exits clean.
 
 After migrating, verify:
-- DS and DSR cookies are set after login (DevTools → Application → Cookies)
-- Protected routes redirect to `/login` when DS cookie is absent
-- Protected routes render when DS cookie is present and valid
-- Logout clears both DS and DSR cookies
+- Session tokens are stored where the SDK puts them after login (DevTools → Application): Next.js SDK → `DS` and `DSR` cookies; React SDK → localStorage by default, `DS` cookie with `sessionTokenViaCookie`, `DSR` cookie only in "Manage in cookies" mode
+- Protected routes redirect to `/login` when no session token is present
+- Protected routes render when the session token is present and valid
+- Logout removes the stored session and refresh tokens (localStorage entries or `DS`/`DSR` cookies)
 - Logout invalidates the refresh token (re-login requires re-authentication)
 - User claims (`name`, `email`) display correctly — confirm JWT Template is configured
 - API routes return 401 when no token is provided
@@ -623,6 +625,7 @@ import { redirect } from 'next/navigation';
 export default async function DashboardPage() {
   const s = await session();
   if (!s) redirect('/login');
+  // email is not in the session token by default: add it with a JWT Template, or load the user
   return <div>Hello {s.token.email} — User ID: {s.token.sub}</div>;
 }
 ```
@@ -641,7 +644,7 @@ const { logout } = useDescope();
 - `NEXT_PUBLIC_` prefix is required: `AuthProvider` runs client-side and cannot access server-only env vars.
 - **Critical client/server split**: `session()` from `@descope/nextjs-sdk/server` is for server components, server actions, and API routes **only**. In `'use client'` components, use `useSession()` + `useUser()` from `@descope/nextjs-sdk/client`. Using `session()` in a client component compiles but throws at runtime. Always check for `'use client'` at the top of the file before deciding which to use.
 - **Never import from `@descope/nextjs-sdk/server` in a client component** — it will break the build or leak the management key. **Never import from `@descope/nextjs-sdk/client` in a server component** — unvalidated session state cannot be trusted.
-- No `withPageAuthRequired` HOC equivalent. Check `isAuthenticated` from `useSession()` and redirect manually.
+- No `withAuthenticator` HOC equivalent. Protect pages server-side with `authMiddleware` or a `session()` check in the server component (redirect when it returns `undefined`); in client components, check `isAuthenticated` from `useSession()` and redirect manually.
 
 ---
 
@@ -727,7 +730,7 @@ When any shared helper that reads cookies/headers becomes async, every function 
 # Next.js frontend
 npm install @descope/nextjs-sdk
 # Express API server
-npm remove amazon-cognito-jwt-verify aws-jwt-verify express-jwt jwks-rsa
+npm remove aws-jwt-verify express-jwt jwks-rsa
 npm install @descope/node-sdk
 ```
 
@@ -754,7 +757,7 @@ async function verifySession(req, res, next) {
   const token = req.headers.authorization?.split('Bearer ')[1];
   if (!token) return res.status(401).json({ error: 'Unauthorized' });
   try {
-    const authInfo = await descopeClient.validateAndRefreshSession(token);
+    const authInfo = await descopeClient.validateSession(token);
     req.user = authInfo.token;
     next();
   } catch {
@@ -764,7 +767,7 @@ async function verifySession(req, res, next) {
 ```
 
 **Notes:**
-- `COGNITO_APP_CLIENT_ID` and audience env vars disappear from the API server. The token carries no `aud` claim by default. To replicate audience validation: configure `aud` in [JWT Templates](https://docs.descope.com/management/jwt-templates) and pass `audience` to `validateSession()`.
+- `COGNITO_APP_CLIENT_ID` and audience env vars disappear from the API server. The token carries no `aud` claim by default. To replicate audience validation: configure `aud` in [JWT Templates](https://docs.descope.com/management/token/jwt-templates) and pass `audience` to `validateSession()`.
 - `jwks-rsa` fetched and cached JWKS from Cognito's endpoint. Descope's Node SDK does the same from `https://api.descope.com/v2/keys/{projectId}` automatically — no configuration needed.
 
 ---
@@ -792,7 +795,7 @@ npm install @descope/nextjs-sdk
 
 **Changes:**
 ```bash
-npm remove amazon-cognito-jwt-verify aws-jwt-verify @aws-sdk/client-cognito-identity-provider
+npm remove aws-jwt-verify @aws-sdk/client-cognito-identity-provider
 npm install @descope/node-sdk
 ```
 
@@ -828,12 +831,16 @@ async function verifyToken(req, res, next) {
 
 // After (Descope)
 async function verifySession(req, res, next) {
+  // A React SPA keeps the session token in localStorage by default and sends it as a Bearer header.
+  // The DS/DSR cookies exist only with the Next.js SDK, with sessionTokenViaCookie (DS),
+  // or in "Manage in cookies" mode (DSR, httpOnly; requires a custom domain).
   const sessionToken = req.headers.authorization?.split('Bearer ')[1] || req.cookies?.DS;
   const refreshToken = req.cookies?.DSR;
   if (!sessionToken) return res.status(401).json({ error: 'Unauthorized' });
   try {
     const authInfo = await descopeClient.validateAndRefreshSession(sessionToken, refreshToken);
-    req.user = authInfo.token; // sub, email, roles, permissions, tenants, custom claims
+    // sub, roles, permissions, tenants, custom claims (email only if added via a JWT Template)
+    req.user = authInfo.token;
     next();
   } catch { res.status(401).json({ error: 'Invalid or expired session' }); }
 }
@@ -865,19 +872,20 @@ async function verifyAnyToken(req, res, next) {
   const token = req.headers.authorization?.split('Bearer ')[1];
   if (!token) return res.status(401).json({ error: 'Unauthorized' });
 
-  // Peek at the unverified issuer only to pick a verifier; each verifier does the real check.
-  // Compare against the exact expected issuers. Substring checks miss regional hosts
-  // (cognito-idp.us-east-1.amazonaws.com, api.euc1.descope.com) and custom domains.
-  const unverifiedIss = JSON.parse(
-    Buffer.from(token.split('.')[1], 'base64url').toString()
-  ).iss ?? '';
-
   try {
+    // Peek at the unverified issuer only to pick a verifier; each verifier does the real check.
+    // Compare against the exact expected issuers. Substring checks miss regional hosts
+    // (cognito-idp.us-east-1.amazonaws.com, api.euc1.descope.com) and custom domains.
+    // Decoding inside the try means a malformed token returns 401 instead of throwing.
+    const unverifiedIss = JSON.parse(
+      Buffer.from(token.split('.')[1], 'base64url').toString()
+    ).iss ?? '';
+
     if (unverifiedIss === DESCOPE_PROJECT_ID || unverifiedIss.endsWith(`/${DESCOPE_PROJECT_ID}`)) {
       const authInfo = await descopeClient.validateSession(token);
       req.user = { ...authInfo.token, source: 'descope' };
     } else if (unverifiedIss === COGNITO_ISSUER) {
-      const payload = await cognitoVerifier.verify(token);
+      const payload = await verifier.verify(token); // the CognitoJwtVerifier created above
       req.user = { sub: payload.sub, email: payload.email, source: 'cognito' };
     } else {
       throw new Error('Unknown issuer');
@@ -891,10 +899,11 @@ Cookie clearing for Next.js / SSR cutover (force re-authentication by clearing C
 ```ts
 // middleware.ts
 const cognitoCookiePattern = /^CognitoIdentityServiceProvider\./;
-const hasCognitoCookie = [...request.cookies.keys()].some(k => cognitoCookiePattern.test(k));
+const cookieNames = request.cookies.getAll().map(c => c.name);
+const hasCognitoCookie = cookieNames.some(k => cognitoCookiePattern.test(k));
 if (hasCognitoCookie) {
   const response = NextResponse.redirect(new URL('/login', request.url));
-  [...request.cookies.keys()]
+  cookieNames
     .filter(k => cognitoCookiePattern.test(k))
     .forEach(k => response.cookies.delete(k));
   return response;
@@ -950,7 +959,7 @@ def require_auth(f):
             return jsonify({'error': 'Unauthorized'}), 401
         try:
             jwt_response = descope_client.validate_session(session_token=session_token)
-            request.user = jwt_response  # dict: sub, email, roles, custom claims
+            request.user = jwt_response  # dict: sub, roles, custom claims (email only via a JWT Template)
         except AuthException:
             return jsonify({'error': 'Invalid or expired token'}), 401
         return f(*args, **kwargs)
@@ -976,13 +985,13 @@ cognito.admin_user_global_sign_out(UserPoolId=pool_id, Username=email)
 # After (Descope)
 resp = descope_client.mgmt.user.load(login_id='user@example.com')
 resp_by_id = descope_client.mgmt.user.load_by_user_id(user_id='U2abc...')
-descope_client.mgmt.user.set_roles(login_id='user@example.com', roles=['admin'])
+descope_client.mgmt.user.set_roles(login_id='user@example.com', role_names=['admin'])
 descope_client.mgmt.user.logout_user_by_user_id(user_id='U2abc...')  # or logout_user(login_id=...)
 ```
 
 **Notes:**
 - `validate_session()` returns a `dict` with JWT claims. `sub`, `roles`, `permissions` are present by default; `email` and `name` require a JWT Template.
-- Descope's Python SDK requires Python 3.7+.
+- Descope's Python SDK requires Python 3.9+.
 
 **Limitation:**
 - The Python SDK's `validate_session()` return type is underdocumented — a `dict` with JWT claims in practice, but type annotations lag. Verify against the [Python SDK](https://github.com/descope/python-sdk) for current signatures.
@@ -1005,22 +1014,39 @@ Write `.env` for the tool:
 ```
 DESCOPE_PROJECT_ID=<your project ID>
 DESCOPE_MANAGEMENT_KEY=<your management key>
-AWS_REGION=<e.g. us-east-1>
-AWS_ACCESS_KEY_ID=<IAM key with cognito-idp:ListUsers, ListGroups, ListUsersInGroup>
+AWS_ACCESS_KEY_ID=<IAM key with cognito-idp:DescribeUserPool, ListUsers, ListGroups, ListUsersInGroup>
 AWS_SECRET_ACCESS_KEY=<IAM secret>
 COGNITO_USER_POOL_ID=<e.g. us-east-1_XXXXXXXXX>
+COGNITO_REGION=<e.g. us-east-1>
 ```
 
+The IAM key needs `cognito-idp:DescribeUserPool`, `ListUsers`, `ListGroups`, and `ListUsersInGroup`. Without `DescribeUserPool` the schema read fails silently and no attributes (not even email) get mapped.
+
+**Before importing**, create these custom attributes in Descope (Users page → Custom Attributes tab): `sub` (String) and `username` (String), which the tool writes but does not create, plus `passwordMigrated` (Boolean) if you will run JIT. The tool auto-creates only `custom:*` attributes.
+
 ```bash
-python3 src/main.py cognito --dry-run   # preview: user count, group count, FORCE_CHANGE_PASSWORD count
+python3 src/main.py cognito --dry-run   # preview: user count and group count only
 python3 src/main.py cognito             # live import — confirm dry-run output before running
 ```
 
-The tool automatically: converts Cognito User Groups → Descope Roles, imports all standard and `custom:*` attributes, stores the original Cognito `sub` as `cognitoSub` custom attribute.
+The dry run does not count `FORCE_CHANGE_PASSWORD` users. Count them separately:
+```bash
+aws cognito-idp list-users --user-pool-id <id> --filter 'cognito:user_status = "FORCE_CHANGE_PASSWORD"'
+```
 
-**Multiple pools**: Create a Descope Tenant per pool in Console → Tenants before importing. Run the tool once per pool.
+The tool automatically: converts Cognito User Groups → Descope Roles, imports standard attributes and `custom:*` attributes (names keep the `custom:` prefix), imports `email_verified` / `phone_number_verified` as verified email/phone, and stores the original Cognito `sub` and `Username` in the `sub` and `username` custom attributes. It does **not** set `passwordMigrated`.
+
+**Tool limitations** — review before a live run:
+- **Email-only login ID.** The login ID is the user's `email` attribute. Users without an email fail to import; phone-only or username-only pools need the tool modified.
+- **Activates every user** regardless of Cognito `UserStatus` / `Enabled`: `UNCONFIRMED`, `FORCE_CHANGE_PASSWORD` and disabled users all come in active. Review or modify the tool if that's not acceptable.
+- **Every group becomes a project-level role**, including groups that represent organizations. Decide which groups are capabilities (roles) and which are organizations (tenants) per [Multi-tenancy](#multi-tenancy) before running, and handle org groups separately (for example, create tenants and assign users after import, or modify the tool).
+- **No tenant logic.** Importing multiple pools, or importing into tenants, requires modifying the tool's source code (the Descope Cognito migration docs note you can modify the source code of the tool).
+
+**Multiple pools**: Create a Descope Tenant per pool in Console → Tenants before importing, and modify the tool so each pool's users are assigned to their tenant. Run the modified tool once per pool.
 
 **JIT migration** — preserves user passwords via Generic HTTP Connector:
+
+0. Enable `ALLOW_USER_PASSWORD_AUTH` on the Cognito App Client used for JIT (Cognito Console → User pool → App clients → [client] → Authentication flows). Amplify clients often allow only SRP, which makes every JIT call fail.
 
 1. Create a **Generic HTTP Connector** in Descope Console:
    - Base URL: `https://cognito-idp.<REGION>.amazonaws.com`
@@ -1045,6 +1071,12 @@ The tool automatically: converts Cognito User Groups → Descope Roles, imports 
    const cognito = new CognitoIdentityProviderClient({ region: process.env.COGNITO_REGION });
    // rateLimit: any per-IP and per-username limiter, e.g. express-rate-limit
 
+   // Refuse to start without a strong shared secret. An empty secret would match a request
+   // with no header, and anyone could use the proxy to check Cognito passwords.
+   const PROXY_SECRET = process.env.MIGRATION_PROXY_SECRET ?? '';
+   if (PROXY_SECRET.length < 32) throw new Error('MIGRATION_PROXY_SECRET must be at least 32 characters');
+   const expected = Buffer.from(PROXY_SECRET);
+
    const secretHash = (username) => crypto
      .createHmac('sha256', process.env.COGNITO_CLIENT_SECRET)
      .update(username + process.env.COGNITO_APP_CLIENT_ID)
@@ -1052,7 +1084,6 @@ The tool automatically: converts Cognito User Groups → Descope Roles, imports 
 
    app.post('/cognito-check', rateLimit, async (req, res) => {
      const sent = Buffer.from(req.get('x-migration-secret') ?? '');
-     const expected = Buffer.from(process.env.MIGRATION_PROXY_SECRET);
      if (sent.length !== expected.length || !crypto.timingSafeEqual(sent, expected)) {
        return res.status(401).end();
      }
@@ -1072,14 +1103,26 @@ The tool automatically: converts Cognito User Groups → Descope Roles, imports 
      }
    });
    ```
+   Configure the Connector for the proxy, not with the Cognito settings from step 1:
+   - Base URL: the proxy's URL (for example `https://<your-proxy>/cognito-check`)
+   - Headers: `Content-Type: application/json` and `x-migration-secret: <MIGRATION_PROXY_SECRET>` (keep the value in the Connector's secret storage). No `X-Amz-Target`.
+   - Method: POST
+   - Body template:
+   ```json
+   { "username": "{{form.email}}", "password": "{{form.password}}" }
+   ```
+   In the Flow, branch on the response's `result` field: `ok`, `new_password_required` or `failed`.
+
    Even without a client secret, a proxy like this is the safer choice: it keeps Cognito tokens out of the Flow and gives one place to rate-limit.
 
 3. Build the JIT Flow in Descope Console. Branch on whether the user's **password** has been migrated, not on whether the user exists. After a bulk import every user exists in Descope but has no Descope password, so a "user exists → normal sign-in" branch would skip Cognito for everyone and break password continuity.
-   - The import marks every user `passwordMigrated = false` (create this custom attribute before importing). Users who sign up after cutover start as `true`.
-   - Collect email + password → if the user is missing or `passwordMigrated` is `false`, call the Cognito Connector; otherwise use normal Descope password sign-in.
-   - Cognito says the password is correct (`AuthenticationResult` present): create the user if missing, set that password in Descope, and set `passwordMigrated = true`.
-   - Cognito answers with a `NEW_PASSWORD_REQUIRED` challenge (HTTP 200, no tokens): the temporary password was correct but this is a `FORCE_CHANGE_PASSWORD` user. Route to a set-new-password screen, save it in Descope, and set `passwordMigrated = true`. Don't complete the challenge in Cognito.
+   - Create a Boolean custom attribute `passwordMigrated` in Descope. The import tool never sets it, so imported users have it unset, and unset counts as not migrated.
+   - Sign-in branch: collect email + password → if the user is missing **or** `passwordMigrated` is not `true`, call the Cognito Connector; otherwise use normal Descope password sign-in.
+   - Cognito says the password is correct (`AuthenticationResult` present, or `result: ok` from the proxy): create the user if missing, set that password in Descope, and set `passwordMigrated = true`.
+   - Cognito answers with a `NEW_PASSWORD_REQUIRED` challenge (HTTP 200, no tokens; `result: new_password_required` from the proxy): the temporary password was correct but this is a `FORCE_CHANGE_PASSWORD` user. Collect a new password in the Flow, set it in Descope, and set `passwordMigrated = true`. Don't complete the challenge in Cognito.
    - Cognito rejects the password: show the error, and offer magic link or OTP as a fallback.
+   - Sign-up branch (users new to Descope, not in Cognito): set `passwordMigrated = true` when creating the user so they never hit the Cognito check.
+   - Set attributes with the Update User (custom attribute) flow action. A Scriptlet can't update a user; it only writes flow context.
 
 ---
 
@@ -1087,37 +1130,45 @@ The tool automatically: converts Cognito User Groups → Descope Roles, imports 
 
 **Step 1** — Enable the API Gateway-compatible JWT template in Descope:
 
-Console → Project Settings → JWT Templates → select the **AWS API Gateway** template. This sets the `iss` claim to the format API Gateway requires for OIDC discovery.
+Console → Project Settings → JWT Templates → select the **AWS API Gateway** template. `aud` is not set by default; this template sets `aud` to your Project ID, which the API Gateway JWT authorizer checks.
 
-**Step 2** — HTTP API: replace the Cognito User Pool authorizer with a JWT Authorizer:
+**Step 2** — HTTP API (`HttpUserPoolAuthorizer`, `AWS::ApiGatewayV2::Authorizer` of type JWT): keep a JWT Authorizer and point it at Descope:
 
-- **Issuer URL**: `https://api.descope.com/<YOUR_PROJECT_ID>` (Project ID starts with `P`)
-- **Audience**: `<YOUR_PROJECT_ID>`
+- **Issuer URL**: the `iss` of a real Descope session token issued after Step 1 — don't hardcode it. With the AWS API Gateway template it is a URL such as `https://api.descope.com/<YOUR_PROJECT_ID>` (Project ID starts with `P`); a bare Project ID can't be used as an issuer URL
+- **Audience**: `<YOUR_PROJECT_ID>` (requires the AWS API Gateway JWT Template from Step 1)
 - **Token source**: `$request.header.Authorization`
 
-**REST API**: Use a Lambda authorizer. For dual-validation during cutover:
+**REST API** (`COGNITO_USER_POOLS` authorizer, `CognitoUserPoolsAuthorizer`, `AWS::ApiGateway::Authorizer`): JWT authorizers don't exist on REST APIs, so replace it with a Lambda authorizer that validates with the Descope SDK. For dual-validation during cutover:
 
 ```js
 const { CognitoJwtVerifier } = require('aws-jwt-verify');
 const DescopeClient = require('@descope/node-sdk');
 
+const DESCOPE_PROJECT_ID = process.env.DESCOPE_PROJECT_ID;
+const COGNITO_POOL_ID = process.env.COGNITO_USER_POOL_ID;
+const COGNITO_ISSUER = `https://cognito-idp.${COGNITO_POOL_ID.split('_')[0]}.amazonaws.com/${COGNITO_POOL_ID}`;
+
 const cognitoVerifier = CognitoJwtVerifier.create({
-  userPoolId: process.env.COGNITO_USER_POOL_ID,
+  userPoolId: COGNITO_POOL_ID,
   tokenUse: 'access',
-  clientId: process.env.COGNITO_CLIENT_ID,
+  clientId: process.env.COGNITO_APP_CLIENT_ID,
 });
-const descopeClient = DescopeClient({ projectId: process.env.DESCOPE_PROJECT_ID });
+const descopeClient = DescopeClient({ projectId: DESCOPE_PROJECT_ID });
 
 exports.handler = async (event) => {
   const token = event.authorizationToken?.replace('Bearer ', '');
   if (!token) return generatePolicy('user', 'Deny', event.methodArn);
 
-  const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
   try {
-    if ((payload.iss || '').includes('cognito-idp')) {
+    // Decode inside the try so a malformed token gets Deny, not an error.
+    // Route on the exact expected issuer (same rule as the Express dual-validation middleware).
+    const iss = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).iss ?? '';
+    if (iss === COGNITO_ISSUER) {
       await cognitoVerifier.verify(token);
-    } else {
+    } else if (iss === DESCOPE_PROJECT_ID || iss.endsWith(`/${DESCOPE_PROJECT_ID}`)) {
       await descopeClient.validateSession(token);
+    } else {
+      throw new Error('Unknown issuer');
     }
     return generatePolicy('user', 'Allow', event.methodArn);
   } catch {
@@ -1142,7 +1193,8 @@ function generatePolicy(principalId, effect, resource) {
 
 Descope does not replace Identity Pools. Configure Descope as a federated OIDC identity provider in the existing Identity Pool:
 
-- Descope OIDC endpoint: `https://api.descope.com/{projectId}`
+- Descope OIDC provider URL: the `iss` of a real Descope session token from your project after enabling the AWS API Gateway JWT Template, which makes it a URL such as `https://api.descope.com/{projectId}` — don't hardcode it
+- The IAM OIDC provider checks `aud`, which Descope doesn't set by default: enable the AWS API Gateway JWT Template (sets `aud` to the Project ID) or add `aud` via Custom Claims, and register the Project ID as the client ID / audience
 - Modify the Identity Pool trust policy to accept tokens from Descope's issuer
 - Users authenticate via Descope, then exchange the Descope session token for temporary AWS IAM credentials through the Identity Pool as before
 
@@ -1162,7 +1214,7 @@ import { Descope } from '@descope/react-sdk';
 />
 ```
 
-Manual: add original `redirectSignIn` URLs to Console → Project Settings → Allowed Redirect URLs.
+Manual: add the domains of the original `redirectSignIn` URLs to Approved Domains (Console → Project Settings → General → Security). It takes domains, not full redirect URLs.
 
 **Cognito as OAuth Authorization Server** (external clients redirect to your Cognito domain for authorization):
 
@@ -1175,9 +1227,9 @@ External clients must update their authorization endpoint to Descope. Configure 
 
 **Single SAML IdP**:
 
-Remove `Auth.federatedSignIn({ provider: '<SAMLProviderName>' })`. Replace with `<Descope flowId="sign-up-or-in" />`.
+Remove `Auth.federatedSignIn({ provider: '<SAMLProviderName>' })` (v5) / `signInWithRedirect({ provider: { custom: '<SAMLProviderName>' } })` (v6). Replace with `<Descope flowId="sign-up-or-in" />`.
 
-Manual: Console → SSO Applications → configure SAML with IdP metadata. Update IdP with Descope ACS URL (found in Console → SSO → [tenant] → SP Settings — **tenant-specific, not a global URL**) and Entity ID.
+Manual: enterprise SSO is configured per tenant, even for a single IdP. Create one tenant, then Console → Tenants → [tenant] → SSO → configure SAML with the IdP metadata. Update the IdP with the Descope ACS URL and Entity ID shown in that tenant's SSO settings (**tenant-specific, not a global URL**). "SSO Applications" in the Console is for Descope acting as the IdP, not for inbound SSO.
 
 **Multi-tenant SAML** (email domain → tenant → IdP routing):
 
@@ -1185,7 +1237,7 @@ Remove domain-routing logic and any pre-signup Lambda domain validation. Replace
 
 Manual: Create Descope Tenant per customer org, configure SAML connection per tenant, set email domain(s) per tenant. Add an SSO step to the Sign-Up or In Flow.
 
-**SSO Setup Suite**: For B2B apps where tenant admins configure their own IdP, the SSO Setup Suite replaces `management.sso.configureSAMLByTenant()` / `configureOIDCByTenant()` calls with a guided no-code Console wizard. Surface this option before migrating any Management SDK SSO code.
+**SSO Setup Suite**: For B2B apps where tenant admins configure their own IdP, the SSO Setup Suite (a paid-plan feature) replaces `management.sso.configureSAMLSettings()` / `configureSAMLByMetadata()` / `configureOIDCSettings()` calls with a guided self-service portal opened through a generated link. Surface this option before migrating any Management SDK SSO code.
 
 ---
 
@@ -1208,8 +1260,8 @@ const response = await fetch(`https://${COGNITO_DOMAIN}/oauth2/token`, {
 // After (Descope Access Key)
 import DescopeClient from '@descope/node-sdk';
 const descopeClient = DescopeClient({ projectId: process.env.DESCOPE_PROJECT_ID });
-const { data } = await descopeClient.auth.exchangeAccessKey(process.env.DESCOPE_ACCESS_KEY);
-// data.sessionToken contains the JWT — validate on the receiving service with validateSession()
+const authInfo = await descopeClient.exchangeAccessKey(process.env.DESCOPE_ACCESS_KEY); // throws on failure
+// authInfo.jwt is the session JWT — validate on the receiving service with validateSession()
 ```
 
 Create Access Keys: Console → Company → Access Keys, or programmatically:
@@ -1268,15 +1320,18 @@ DESCOPE_MANAGEMENT_KEY=Kxxx...           # Only for admin/management operations
 - [ ] Identify if Identity Pools are used (separate concern from User Pool migration)
 - [ ] Identify Amplify v5 vs v6 in frontend codebase
 - [ ] Check if App Client has a client secret (`COGNITO_CLIENT_SECRET` in env files)
-- [ ] Note users with `FORCE_CHANGE_PASSWORD` status (surfaces in migration tool dry-run)
-- [ ] Pre-create custom attribute schema in Console (for `custom:*` attrs) before importing users
+- [ ] Count users with `FORCE_CHANGE_PASSWORD` status (the dry run doesn't): `aws cognito-idp list-users --user-pool-id <id> --filter 'cognito:user_status = "FORCE_CHANGE_PASSWORD"'`
+- [ ] Before importing, create custom attributes in Console (Users page → Custom Attributes tab): `sub` and `username` (String) — the tool writes them but auto-creates only `custom:*` attributes — plus `passwordMigrated` (Boolean) if using JIT
+- [ ] Decide which Cognito groups are roles and which are organizations (tenants) — the tool turns every group into a project-level role
+- [ ] Review the tool's limitations: email-only login ID, activates all users regardless of status, no tenant logic (modify the tool for multi-pool or tenant imports)
+- [ ] Enable `ALLOW_USER_PASSWORD_AUTH` on the Cognito App Client used for JIT
 - [ ] Create Descope project and configure auth flows in Console
-- [ ] Configure social connectors (Google, Apple, etc.) in Console
+- [ ] Configure social login providers (Google, Apple, etc.) in Console → Authentication Methods → Social Login
 - [ ] If Pre-Token Generation Lambda: recreate claims in JWT Templates before cutover
 - [ ] Plan password strategy: JIT migration (preserve) vs full migration (force reset)
 
 **User migration**
-- [ ] Run `python3 src/main.py cognito --dry-run` — verify user count, group count, FORCE_CHANGE_PASSWORD count
+- [ ] Run `python3 src/main.py cognito --dry-run` — verify user count and group count
 - [ ] Run live import and verify user count in Descope Console
 - [ ] Confirm Cognito Groups → Descope Roles mapping is correct
 - [ ] Plan DB remapping if Cognito `sub` is stored as a FK in any table
@@ -1286,7 +1341,7 @@ DESCOPE_MANAGEMENT_KEY=Kxxx...           # Only for admin/management operations
 - [ ] Replace `cognito:groups` claim checks with `descopeClient.validateRoles()`
 - [ ] Replace all `cognito:username` reads with `sub`
 - [ ] Replace AWS SDK admin operations with Descope management SDK
-- [ ] Update AWS API Gateway: replace Cognito authorizer with Descope JWT authorizer
+- [ ] Update AWS API Gateway: HTTP API → JWT authorizer with the token's `iss` and the Project ID as audience; REST API → Lambda authorizer using the Descope SDK
 - [ ] Recreate Lambda trigger logic in Flows/Connectors/Webhooks
 - [ ] Update environment variables
 - [ ] Deploy dual-token validation middleware if running a gradual cutover
@@ -1314,16 +1369,16 @@ DESCOPE_MANAGEMENT_KEY=Kxxx...           # Only for admin/management operations
 
 | Resource | URL |
 |---|---|
-| Descope Cognito migration guide | https://docs.descope.com/migrate/cognito |
+| Descope Cognito migration guide | https://docs.descope.com/migrate/guides/cognito |
 | Descope migration tool | https://github.com/descope/descope-migration |
 | React SDK | https://docs.descope.com/getting-started/react |
 | Next.js SDK | https://docs.descope.com/getting-started/nextjs |
 | Node.js SDK | https://github.com/descope/node-sdk |
 | Python SDK | https://github.com/descope/python-sdk |
 | Go SDK | https://github.com/descope/go-sdk |
-| Backend session validation | https://docs.descope.com/authorization/session-management/session-validation/backend |
-| JWT Templates | https://docs.descope.com/management/jwt-templates |
-| AWS API Gateway JWT authorizer | https://docs.descope.com/authorization/session-management/session-validation/oidc-jwt-authorizers/aws-jwt-authorizer |
+| Backend session validation | https://docs.descope.com/sessions/validation/backend |
+| JWT Templates | https://docs.descope.com/management/token/jwt-templates |
+| AWS API Gateway JWT authorizer | https://docs.descope.com/sessions/validation/jwt-authorizers/aws-jwt-authorizer |
 | Generic HTTP Connector (JIT) | https://docs.descope.com/connectors/connector-configuration-guides/network/generic-http |
 | Descope Console | https://app.descope.com |
 | User Attribute Schema | https://app.descope.com/users/attributes |

@@ -34,20 +34,20 @@ breaks multi-tenancy analysis in Phase 2.
 | **Separate User Pool per customer org** | **Tenant** | One Tenant per pool, all within a single Project. |
 | **Cognito Hosted UI** | **Auth Hosting** (hosted) or embedded `<Descope>` component | Flows define the auth experience in both cases. |
 | **Lambda Trigger** (pre-signup, post-confirmation, pre-auth, custom challenge…) | **Flow step + Scriptlet + Connector** | Flows replace the entire Lambda trigger pipeline. |
-| **Pre-Token Generation trigger** | **JWT Templates** in Console | Define custom JWT claims without code deployment. |
-| **Migrate User trigger** | **JIT migration via Generic HTTP Connector** in Flow | Users are migrated on first sign-in without bulk import. |
+| **Pre-Token Generation trigger** | **JWT Templates** in Console, or **Custom Claims** flow action | JWT Templates for static or attribute-based claims; the Custom Claims action for claims that need a live lookup (Connector → Custom Claims). No code deployment. |
+| **Migrate User trigger** | **JIT password migration via Generic HTTP Connector** in Flow | Passwords are verified against Cognito on first sign-in. The sign-in branch calls Cognito when the user is missing from Descope or `passwordMigrated` is not `true`; on success the Flow sets the password on the existing user (or creates the user) and sets `passwordMigrated = true`. Works with or without a prior bulk import. Note: a Cognito `UserMigration` trigger works the other way — it pulls users INTO Cognito from a legacy store, so users it hasn't migrated yet are not in Cognito. |
 | **Custom Authentication Challenge** | **Scriptlet** in a Flow | Fully custom auth logic runs inline inside a Flow step. |
 | **M2M / Client Credentials** | **Access Key** | Exchange for a short-lived JWT. Supports expiration, permitted IPs, tenant/role scoping. |
-| **Identity Pools (Federated Identities)** | Not directly replaced by Descope | Identity Pools are an AWS mechanism for exchanging tokens for short-lived IAM credentials (to access S3, DynamoDB, etc. directly from the client). Descope does not replicate this. The typical approach is to add Descope as a custom OIDC provider in the existing Cognito Identity Pool so it can exchange Descope JWTs for IAM credentials — but verify the current recommended approach with the Descope MCP (`docs_ask_question` or `ask-question-about-descope`: "Cognito Identity Pool federated OIDC") before implementing, as this integration may have evolved. |
+| **Identity Pools (Federated Identities)** | Not directly replaced by Descope | Identity Pools are an AWS mechanism for exchanging tokens for short-lived IAM credentials (to access S3, DynamoDB, etc. directly from the client). Descope does not replicate this. The typical approach is to add Descope as a custom OIDC provider in the existing Cognito Identity Pool so it can exchange Descope JWTs for IAM credentials. The IAM OIDC provider checks `aud`, which Descope does not set by default — use the AWS API Gateway JWT Template (sets `aud` to the Project ID) or a custom claim, and copy the issuer from a real token's `iss`. Verify the current recommended approach with the Descope MCP (`docs_ask_question` or `ask-question-about-descope`: "Cognito Identity Pool federated OIDC") before implementing, as this integration may have evolved. |
 | **Cognito as OIDC provider for external clients** | **Federated Application** (OIDC/SAML) | Different from an App Client: an App Client is how *your own app* talks to Cognito (SDK calls, direct auth). This row is the case where *other external applications* (a third-party SaaS, a partner app, another internal service) redirect their users to your Cognito Hosted UI domain for login and receive tokens back via OAuth PKCE — your Cognito User Pool is acting as the Authorization Server. In Descope, configure an OIDC or SAML Federated Application in Console → Applications to serve the same role. External clients update their authorization endpoint URL to point at Descope instead of Cognito. |
-| **Custom attributes** (`custom:*`) | **Custom Attributes** | Defined in Console → Project → Custom Attributes. |
+| **Custom attributes** (`custom:*`) | **Custom Attributes** | Defined in Console → Users page → Custom Attributes tab. |
 | **SMS MFA** | **OTP via SMS** (Flow step) | Configure under Console → Authentication Methods → SMS OTP. |
 | **TOTP / authenticator app MFA** | **TOTP** (Flow step) | Add TOTP step to sign-in Flow. |
 | **Device tracking / remembered devices** | **Trusted Device** (Flow step) or risk-based conditions | Use the Trusted Device step in a Flow to skip MFA on known devices. Alternatively, use risk factor conditions (device fingerprint, IP, user agent) inside the Flow to step up or step down auth requirements. Remove Cognito device-tracking SDK calls and replace with whichever Flow-based approach fits your security model. |
-| **Social providers** (Google, Facebook, Apple via Cognito federation) | **OAuth Provider** | Configured under Console → Authentication Methods. |
-| **Enterprise SAML/OIDC per-org** (separate IdP per customer pool) | **Tenant SSO** | Per-tenant configuration via SSO Setup Suite. |
+| **Social providers** (Google, Facebook, Apple via Cognito federation) | **OAuth Provider** | Configured under Console → Authentication Methods → Social Login. |
+| **Enterprise SAML/OIDC per-org** (separate IdP per customer pool) | **Tenant SSO** | Per-tenant configuration (Tenants → [tenant] → SSO), or self-service via the SSO Setup Suite (paid plans). |
 | **Email/SMS verification templates** | **Templates** | Configured per authentication method in Console. |
-| **FORCE_CHANGE_PASSWORD users** | Custom attribute + Flow condition → forced password reset | During migration, set a custom attribute (e.g., `mustResetPassword: true`) on every user whose Cognito status was `FORCE_CHANGE_PASSWORD`. In the sign-in Flow, add a Condition step after authentication that checks this attribute. If `true`, route the user to a password-reset screen; on completion, update the attribute to `false` via a webhook or Scriptlet. This is **not** the same as `authInfo.firstSeen` — `firstSeen` reflects the first login to Descope, not whether the user has ever set a password. Users who complete the reset flow continue as normal password users; the attribute gates them only once. |
+| **FORCE_CHANGE_PASSWORD users** | Custom attribute + Flow condition → forced password reset | During migration, set a custom attribute (e.g., `mustResetPassword: true`) on every user whose Cognito status was `FORCE_CHANGE_PASSWORD`. In the sign-in Flow, add a Condition step after authentication that checks this attribute. If `true`, route the user to a password-reset screen; on completion, set the attribute to `false` with the Update User / custom attribute flow action (a Scriptlet can't update a user; it only writes flow context). This is **not** the same as `authInfo.firstSeen` — `firstSeen` reflects the first login to Descope, not whether the user has ever set a password. Users who complete the reset flow continue as normal password users; the attribute gates them only once. |
 
 ### Other Descope-specific terms
 
@@ -82,8 +82,8 @@ the application.
 | Password reset (Forgot Password → send code → confirm) | Password reset Flow (template available); or remove entirely if going passwordless |
 | MFA enrollment (TOTP via `associateSoftwareToken`/`verifySoftwareToken`, SMS MFA) | MFA step in main sign-up/sign-in Flow, or MFA subflow. If you use a custom email or SMS provider for OTP delivery, configure it as a Connector first (see Connectors row below), then select it under the MFA step's delivery settings — Descope's default delivery will not be used. |
 | Custom Authentication Challenge (define, create, verify Lambda trio) | Scriptlet steps in a Flow |
-| Migrate User Lambda trigger (real-time password verification against old system) | JIT migration via Generic HTTP Connector in Flow |
-| Pre-Token Generation trigger (custom JWT claims) | JWT Templates in Console |
+| Migrate User Lambda trigger (real-time password verification against old system) | JIT password migration via Generic HTTP Connector in Flow |
+| Pre-Token Generation trigger (custom JWT claims) | JWT Templates in Console (static or attribute-based claims); Connector → Custom Claims action for live lookups |
 | Attack protection (advanced security — rate limiting, adaptive auth) | Connector steps (Arkose, reCAPTCHA, Fingerprint, AbuseIPDB) |
 
 ### Lambda triggers → Descope equivalents
@@ -102,7 +102,7 @@ This changes the migration question from *"which trigger does this Lambda replac
 |---|---|
 | Before user creation (start of sign-up branch) | `form.*` (typed values), `loginIds`, `tenant.*` from URL hint — `user.*` is empty |
 | After user creation / after authentication | `user.*` fully populated: `userId`, `email`, `roles`, `tenants`, `customAttributes.*` |
-| After Flow completes (token issuance) | JWT Templates only — reads `user.*` and `tenant.*` from the Descope user record; cannot read Connector responses |
+| Token issuance | JWT Templates read `user.*` and `tenant.*` from the Descope user record. The Custom Claims flow action, placed before the Flow ends, sets claims from flow context, including Connector responses (`connectors.<key>`) |
 
 #### Trigger-by-trigger placement guide
 
@@ -112,9 +112,9 @@ This changes the migration question from *"which trigger does this Lambda replac
 | Post-confirmation | Provision user in DB, send welcome notification, assign initial role | After Create User action in sign-up branch | Connector (HTTP POST to provisioning endpoint) |
 | Pre-authentication | IP blocklist, suspended account check, admin approval gate | Before password validation or OTP step in sign-in branch | Condition (on `user.customAttributes.*`) or Connector |
 | Post-authentication | Audit log, last-login timestamp, analytics event | After final auth step, before Flow ends | Connector (fire-and-forget HTTP call) |
-| Pre-token generation (custom claims) | Add `org_id`, `plan`, `permissions` to the JWT | JWT Templates in Console — not a Flow step | JWT Template reading `user.customAttributes.*`; if data requires a live lookup, store it via a post-auth Connector first |
+| Pre-token generation (custom claims) | Add `org_id`, `plan`, `permissions` to the JWT | JWT Templates in Console for static or attribute-based claims; for live lookups, a Connector step followed by a Custom Claims action before the Flow ends | JWT Template reading `user.customAttributes.*`; or Connector → Custom Claims action that maps `connectors.<key>.*` into claims |
 | Custom auth challenge (define / create / verify trio) | Time-based codes, hardware token, proprietary challenge/response | Replace the three-Lambda sequence with a single Scriptlet or Connector → Condition pair | Scriptlet for self-contained logic (Lodash + CryptoJS available); Connector for external verification |
-| Migrate User | Verify password against Cognito on first sign-in; create user in Descope on success | In sign-in branch, after credential entry, before Create User | Generic HTTP Connector calls Cognito `InitiateAuth`; Condition checks response; see `implementation-guide.md` for SECRET_HASH proxy |
+| Migrate User | In Cognito, pulls users INTO Cognito from a legacy store. If the app has one, users it hasn't migrated yet are not in Cognito and won't appear in an export — flag this before planning the import. For Cognito → Descope, the equivalent is JIT password migration | In sign-in branch, after credential entry: branch to the Cognito check when the user is missing from Descope OR `passwordMigrated` is not `true` | Generic HTTP Connector calls Cognito `InitiateAuth` (`USER_PASSWORD_AUTH`); Condition checks response. On success: set the password on the existing user (or create the user), then set `passwordMigrated = true` with the Update User / custom attribute action. On `NEW_PASSWORD_REQUIRED`: collect a new password, set it, set `passwordMigrated = true`. Sign-up branch sets `passwordMigrated = true` on creation. See `implementation-guide.md` for SECRET_HASH proxy |
 | Pre-signup domain validation (multi-tenant routing) | Extract email domain, look up matching Tenant, redirect to Tenant SSO | After email entry screen, before OTP/password | Scriptlet extracts domain → Condition routes to Tenant's SSO subflow |
 
 #### Common migration examples
@@ -165,11 +165,13 @@ exports.handler = async (event) => {
   return event;
 };
 ```
-Descope equivalent — no Flow step needed. In Console → Authorization → JWT Templates, add:
+Descope equivalent — no Flow step needed. In Console → Project Settings → JWT Templates, add:
 ```json
 { "org_id": "{{user.customAttributes.org_id}}" }
 ```
-The custom attribute must be pre-created in Console → Project → Custom Attributes and populated during user migration.
+The custom attribute must be pre-created in Console → Users page → Custom Attributes tab and populated during user migration.
+
+If the claim value needs a live lookup (the Lambda queried a database or API), add a Connector step in the Flow and a **Custom Claims** action after it that maps the Connector response (`connectors.<key>.*`) into the claim.
 
 ---
 
@@ -184,7 +186,7 @@ The custom attribute must be pre-created in Console → Project → Custom Attri
 
 **Advanced:**
 - **Scriptlets** — inline JavaScript. Replaces Lambda trigger logic for string manipulation, hashing, date math, or CryptoJS-based operations. Has a test/debug mode.
-- **JWT Templates** — define custom claims that appear in the session JWT. Direct replacement for Pre-Token Generation Lambda.
+- **JWT Templates** — define custom claims that appear in the session JWT (Project Settings → JWT Templates). Replaces a Pre-Token Generation Lambda for static or attribute-based claims; use a Connector → Custom Claims action for claims that need a live lookup.
 - **Subflows** — embed one Flow inside another. The subflow End continues back to the parent. Pass inputs via `{{subflowInput.key}}`.
 
 ### Flow templates (100+ in library)
@@ -242,12 +244,15 @@ Whenever the migration plan calls for building or migrating custom code that cal
 | `Auth.updateUserAttributes()`, profile edit forms (frontend, user editing their own profile) | **User Profile Widget** — embeddable frontend component; no backend code needed |
 | `adminUpdateUserAttributes()` (backend / server-side attribute updates) | Management SDK — `management.user.update()` or `management.user.setCustomAttributes()`; use the Widget only for user-facing self-service UI, not for server-side operations |
 | `adminCreateUser()`, `adminDisableUser()`, `adminDeleteUser()`, user list pages | **User Management Widget** |
-| `adminAddUserToGroup()`, role/group assignment UI | **Role Management Widget** |
-| Per-tenant SSO settings page (configure IdP per customer) | **Tenant Profile Widget** (+ SSO Setup Suite) |
+| `adminAddUserToGroup()`, role/group assignment UI (assigning roles to users) | **User Management Widget** |
+| Role definition UI (creating/editing roles and permissions) | **Role Management Widget** |
+| Per-tenant SSO settings page (configure IdP per customer) | **Tenant Profile Widget** (+ SSO Setup Suite, paid plans) |
 | Custom audit log views | **Audit Widget** |
 | API access key management UI | **Access Key Management Widget** |
 
 Ask before writing code: *"Does a Widget cover this use case?"*
+
+> **Admin widgets need a tenant.** The User Management, Role Management, Access Key Management, Audit, and Tenant Profile widgets take a `tenant` prop and require the signed-in user to hold a tenant-admin role in that tenant. For an app without tenants, either create a tenant (one is enough) and assign admins the tenant-admin role in it, or build the admin UI on the management SDK instead.
 
 ### Widget types
 
@@ -255,19 +260,19 @@ Ask before writing code: *"Does a Widget cover this use case?"*
 
 | Widget | What it does |
 |---|---|
-| User Profile Widget | Edit name, email, avatar; manage MFA enrollment; manage connected accounts |
+| User Profile Widget | Edit profile fields (name, email, phone, avatar); manage passkey, password, and TOTP; manage trusted devices |
 | Applications Portal Widget | List accessible applications |
 | Outbound Applications Widget | Manage third-party OAuth connections |
 
-**Admin-facing (for tenant admins within your app):**
+**Admin-facing (for tenant admins within your app — each needs a tenant and a tenant-admin role in it):**
 
 | Widget | What it does |
 |---|---|
-| User Management Widget | Invite users, disable accounts, assign roles, view tenant members |
-| Role Management Widget | Create and assign roles within a tenant |
+| User Management Widget | Invite users, disable accounts, assign roles to users, view tenant members |
+| Role Management Widget | Create, edit, and delete roles and their permissions within a tenant |
 | Access Key Management Widget | Create/revoke API access keys |
 | Audit Widget | View audit events per tenant |
-| Tenant Profile Widget | Edit tenant settings, configure SSO, manage SCIM |
+| Tenant Profile Widget | Edit tenant name, attributes, and domains; SSO enforcement; SSO Setup Suite link; password policy; session settings. Does not manage SCIM — SCIM is set up through the SSO Setup Suite |
 
 ### Widget vs. Flow component
 
@@ -281,9 +286,11 @@ Ask before writing code: *"Does a Widget cover this use case?"*
 
 ## SSO Setup Suite
 
-The SSO Setup Suite is a no-code Console wizard for SAML and OIDC SSO configuration.
-It guides tenant admins through per-tenant SSO setup with step-by-step instructions
-specific to common IdPs (Okta, Microsoft Entra ID, Google Workspace, etc.).
+The SSO Setup Suite is a self-service portal for SAML and OIDC SSO configuration. You open it
+for a tenant through a generated link (from the Console tenant page, the Tenant Profile Widget,
+or the SDK) and hand it to that tenant's admin. It guides them through per-tenant SSO setup with
+step-by-step instructions specific to common IdPs (Okta, Microsoft Entra ID, Google Workspace, etc.).
+It is a paid-plan feature — confirm the customer's plan before recommending it.
 
 ### When to recommend it
 
@@ -299,7 +306,7 @@ Surface this before migrating any SSO-related code:
 
 - **They do it themselves through a settings page you built, or it's set up manually** → use the **SSO Setup Suite**. It gives tenant admins a guided, self-serve UI to configure their IdP (Okta, Azure AD, Google Workspace, etc.) without any engineering involvement. If you built a custom SSO settings page in your app, the SSO Setup Suite + Tenant Profile Widget replaces it entirely — you can remove that code.
 
-- **You just need to add SSO as a sign-in option for your app** (i.e., you configure a single IdP connection, not per-tenant) → this is a one-time setup in the Descope Console or via a Flow action. It does not require the SSO Setup Suite.
+- **You just need to add SSO as a sign-in option for your app** (i.e., you configure a single IdP connection, not per-tenant) → this still needs a tenant: create one Tenant with an SSO configuration (Console → Tenants → [tenant] → SSO). It's a one-time setup and does not require the SSO Setup Suite. (SSO Applications / Federated Apps are for Descope acting as the IdP, not for inbound SSO.)
 
 - **SSO connections are provisioned programmatically** (CI/CD pipelines, API-driven tenant onboarding, automated setup) → use the management SDK (`management.sso.configureSAMLSettings()` / `management.sso.configureOIDCSettings()`). The SSO Setup Suite is a UI tool; the management API is for when your code needs to create or update connections at runtime.
 
@@ -319,7 +326,7 @@ Cognito's approach to routing users to different IdPs per org typically uses one
 
 In Descope:
 - Create one **Tenant** per customer org in Console
-- Configure a SAML/OIDC SSO connection per Tenant via the SSO Setup Suite
+- Configure a SAML/OIDC SSO connection per Tenant in the Console, via the management SDK, or through the SSO Setup Suite (paid plans)
 - Add domain(s) to each Tenant — Descope automatically routes users to the correct IdP based on email domain
 - The pre-signup Lambda and domain-routing code are no longer needed
 
@@ -333,14 +340,14 @@ In Descope:
 |---|---|
 | Auth flow logic (sign-up, MFA, step-up, password reset, invitation) | Flows |
 | Lambda trigger logic (pre-signup validation, post-confirmation webhooks) | Flow steps: Conditions, Scriptlets, Connectors |
-| Custom JWT claims (replacing Pre-Token Generation trigger) | Authorization → JWT Templates |
+| Custom JWT claims (replacing Pre-Token Generation trigger) | Project Settings → JWT Templates (static/attribute-based claims); Connector → Custom Claims action in the Flow (live lookups) |
 | Branding (logo, colors, fonts) | Styles |
 | RBAC model (create roles and permissions) | Authorization → RBAC |
-| Per-tenant SSO configuration | SSO Setup Suite |
-| Social OAuth providers (Google, Facebook, Apple) | Authentication → Social |
+| Per-tenant SSO configuration | Tenants → [tenant] → SSO, or the SSO Setup Suite (paid plans) for tenant self-service |
+| Social OAuth providers (Google, Facebook, Apple) | Authentication Methods → Social Login |
 | Email/SMS templates (replacing Cognito verification emails) | Authentication method settings → Templates |
 | Session token lifetime and refresh settings | Project → Session Management |
-| Custom attributes (replacing `custom:*`) | Project → Custom Attributes |
+| Custom attributes (replacing `custom:*`) | Users page → Custom Attributes tab |
 | Connectors (external webhooks, Slack, Salesforce, etc.) | Connectors |
 | Custom email or SMS delivery provider (replacing Cognito SES/SNS config) | Connectors — configure your email provider (SendGrid, Mailgun, AWS SES, etc.) or SMS provider (Twilio, Vonage, etc.) as a Connector, then select it under the relevant authentication method or MFA step |
 | Access Keys (M2M) | Access Keys |
