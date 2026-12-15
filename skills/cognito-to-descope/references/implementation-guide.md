@@ -1197,6 +1197,21 @@ function generatePolicy(principalId, effect, resource, context) {
 }
 ```
 
+**Routes with OAuth scopes need their scope check back.** A `COGNITO_USER_POOLS` authorizer can require scopes per method (`AuthorizationScopes`). On those routes it accepts only access tokens that carry one of the scopes. A Lambda authorizer has no per-route scope setting, and `tokenUse: null` accepts any valid token from the client, so check the scopes yourself for those routes:
+```js
+// For routes that had AuthorizationScopes: access tokens only, with the required scope
+const scopedVerifier = CognitoJwtVerifier.create({
+  userPoolId: COGNITO_POOL_ID,
+  tokenUse: 'access',
+  clientId: process.env.COGNITO_APP_CLIENT_ID,
+  scope: ['orders/read'], // the route's AuthorizationScopes
+});
+// Descope branch: require the matching permission (or role) instead of a scope.
+// authInfo is the result of descopeClient.validateSession(token)
+if (!descopeClient.validatePermissions(authInfo, ['orders:read'])) throw new Error('Missing permission');
+```
+Pick the verifier and the required permission from `event.methodArn` (method and resource path), or use one authorizer per scope set. List every scoped route in the migration plan with its Descope permission.
+
 **Handlers must change how they read the user.** A Cognito User Pools authorizer exposed token claims as `event.requestContext.authorizer.claims.*` (for example `claims.sub`, `claims['cognito:groups']`). A Lambda authorizer exposes its `context` as `event.requestContext.authorizer.*` (`authorizer.sub`, and `authorizer.roles` as a comma-separated string). Update every handler that reads `authorizer.claims`.
 
 ---

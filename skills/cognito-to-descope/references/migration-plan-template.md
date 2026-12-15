@@ -130,7 +130,7 @@ User → [React SPA] → Amplify.configure → Cognito Hosted UI
 | User Pool | [Y/N] | Descope Project | Yes |
 | Identity Pool (IAM credentials) | [Y/N] | Not replaced by Descope | Separate handling needed |
 | API Gateway Cognito Authorizer — HTTP API | [Y/N] | JWT Authorizer: issuer = the token's `iss`, audience = Project ID (AWS API Gateway JWT Template) | Yes (with JWT Template) |
-| API Gateway Cognito Authorizer — REST API | [Y/N] | Lambda authorizer that validates with the Descope SDK (REST APIs have no JWT authorizer) | Partial |
+| API Gateway Cognito Authorizer — REST API | [Y/N] | Lambda authorizer that validates with the Descope SDK (REST APIs have no JWT authorizer). [If methods set AuthorizationScopes] list each scoped route and the Descope permission that replaces its scope; the authorizer must check them | Partial |
 | Cognito as OAuth Authorization Server (external clients redirect to Cognito for authorization) | [Y/N] | Descope OIDC Application | Yes |
 
 ---
