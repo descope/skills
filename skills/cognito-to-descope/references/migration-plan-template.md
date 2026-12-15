@@ -171,11 +171,12 @@ User → [React SPA] → Amplify.configure → Cognito Hosted UI
 - [ ] Custom attributes created in Descope (Users page → Custom Attributes tab): `sub` and `username` (String); [if JIT] `passwordMigrated` (Boolean)
 - [ ] IAM credentials for the tool allow `cognito-idp:DescribeUserPool`, `ListUsers`, `ListGroups`, `ListUsersInGroup` (without DescribeUserPool no attributes are mapped, not even email)
 - [ ] [If JIT] `ALLOW_USER_PASSWORD_AUTH` enabled on the Cognito App Client the JIT Connector calls (SRP-only clients make every JIT call fail)
+- [ ] Disabled and UNCONFIRMED users counted: `aws cognito-idp list-users --user-pool-id <id> --filter 'status = "Disabled"'` — [count]; `--filter 'cognito:user_status = "UNCONFIRMED"'` — [count]
 - [ ] FORCE_CHANGE_PASSWORD users counted: `aws cognito-idp list-users --user-pool-id <id> --filter 'cognito:user_status = "FORCE_CHANGE_PASSWORD"'` — [count]
 
 **Migration tool limitations** (review before a live run; modify the tool where they apply):
 - Login ID is the user's `email` only — users without an email fail to import [state whether this pool has phone-only or username-only users]
-- Every user is imported as active regardless of Cognito status — UNCONFIRMED, FORCE_CHANGE_PASSWORD and disabled users all come in active
+- Every user is imported as active regardless of Cognito status — UNCONFIRMED, FORCE_CHANGE_PASSWORD and disabled users all come in active. **Required:** skip or deactivate disabled users (and UNCONFIRMED users unless decided otherwise) before cutover: [plan]
 - Every Cognito group becomes a project-level Descope role, including groups that represent organizations
 - No tenant logic — [if multi-pool or tenant import] modify the tool's code to assign users to tenants
 - The dry run only reports user and group counts; it does not count FORCE_CHANGE_PASSWORD users (use the command above)

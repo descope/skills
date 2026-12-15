@@ -144,7 +144,7 @@ Key claim differences:
 
 Cognito users with `UserStatus: FORCE_CHANGE_PASSWORD` have never completed their initial sign-in after admin creation. With JIT migration, Cognito doesn't reject their temporary password: it answers with HTTP 200 and a `NEW_PASSWORD_REQUIRED` challenge instead of tokens, so the Flow needs its own branch for that response (see [User migration commands and JIT setup](#user-migration-commands-and-jit-setup)). With a bulk import and no JIT, mark them with a `mustResetPassword` custom attribute set to `true` and route them through a password-set or magic-link step in your Descope Flow on first sign-in.
 
-**Before running the migration**, create the `mustResetPassword` custom attribute in Descope — either via the Console (Users page → Custom Attributes tab), or via the Management API — so the field is not silently dropped during import. Once a user completes the reset step, update the attribute to `false` via a post-reset Connector or Scriptlet in the Flow.
+**Before running the migration**, create the `mustResetPassword` custom attribute (Boolean) in Descope — either via the Console (Users page → Custom Attributes tab), or via the Management API. The migration tool doesn't set it, so add a post-import step that sets it to `true` for each `FORCE_CHANGE_PASSWORD` user: list them with `aws cognito-idp list-users --user-pool-id <id> --filter 'cognito:user_status = "FORCE_CHANGE_PASSWORD"'` and update each user's custom attribute with the management SDK (for example `management.user.updateCustomAttribute(loginId, 'mustResetPassword', true)`; confirm the signature via the Descope MCP). Once a user completes the reset step, set the attribute to `false` with the Update User (custom attribute) flow action. A Scriptlet can't update a user; it only writes flow context.
 
 ### `cognito:groups` → `roles` claim (and use the SDK helper)
 
@@ -493,7 +493,7 @@ const PrivateRoute = ({ children }) => {
 **Notes:**
 - `Auth.forgotPassword()`, `Auth.confirmSignUp()`, `Auth.resendSignUp()`, `Auth.confirmForgotPassword()` — remove entirely. These flows are handled inside the Descope Flow component.
 - `Auth.changePassword()` → let the user change it in a Descope Flow (for example a password-update flow, or the user profile widget). `descopeClient.password.update(loginId, newPassword, refreshToken)` is an end-user call that needs the user's refresh token, not a management call. For an admin reset, use the management password methods (`management.user.setTemporaryPassword` / `setActivePassword`); confirm the signatures via the Descope MCP.
-- `user.attributes.email` → `user.email`; `user.attributes['custom:*']` → `user.customAttributes['*']`; `user.username` → `user.userId` or `claims.sub` from `useSession()`.
+- `user.attributes.email` → `user.email`; `user.attributes['custom:*']` → `user.customAttributes['custom:*']` (the migration tool keeps the `custom:` prefix; use the new name if you renamed the attribute); `user.username` → `user.userId` or `claims.sub` from `useSession()`.
 - `Hub.listen` listeners for `signIn`/`signOut` are no longer needed — `isAuthenticated` from `useSession()` is reactive.
 
 ---
@@ -1038,7 +1038,7 @@ The tool automatically: converts Cognito User Groups → Descope Roles, imports 
 
 **Tool limitations** — review before a live run:
 - **Email-only login ID.** The login ID is the user's `email` attribute. Users without an email fail to import; phone-only or username-only pools need the tool modified.
-- **Activates every user** regardless of Cognito `UserStatus` / `Enabled`: `UNCONFIRMED`, `FORCE_CHANGE_PASSWORD` and disabled users all come in active. Review or modify the tool if that's not acceptable.
+- **Activates every user** regardless of Cognito `UserStatus` / `Enabled`: `UNCONFIRMED`, `FORCE_CHANGE_PASSWORD` and disabled users all come in active. **Required before cutover:** disabled Cognito users must stay disabled in Descope, since accounts are usually disabled for offboarding, compromise or abuse, and an active Descope user can sign in by magic link or OTP. Skip them in the tool, or deactivate them after import (`management.user.deactivate(loginId)`). Do the same for `UNCONFIRMED` users unless the team decides otherwise. Count both before and after: `aws cognito-idp list-users --user-pool-id <id> --filter 'status = "Disabled"'` and `--filter 'cognito:user_status = "UNCONFIRMED"'`.
 - **Every group becomes a project-level role**, including groups that represent organizations. Decide which groups are capabilities (roles) and which are organizations (tenants) per [Multi-tenancy](#multi-tenancy) before running, and handle org groups separately (for example, create tenants and assign users after import, or modify the tool).
 - **No tenant logic.** Importing multiple pools, or importing into tenants, requires modifying the tool's source code (the Descope Cognito migration docs note you can modify the source code of the tool).
 
@@ -1148,44 +1148,56 @@ const DESCOPE_PROJECT_ID = process.env.DESCOPE_PROJECT_ID;
 const COGNITO_POOL_ID = process.env.COGNITO_USER_POOL_ID;
 const COGNITO_ISSUER = `https://cognito-idp.${COGNITO_POOL_ID.split('_')[0]}.amazonaws.com/${COGNITO_POOL_ID}`;
 
+// Accept the token type the API receives today. A COGNITO_USER_POOLS authorizer accepts ID tokens,
+// and Amplify frontends usually send the ID token. tokenUse: null accepts ID and access tokens;
+// set 'id' or 'access' if you know which one the frontend sends.
 const cognitoVerifier = CognitoJwtVerifier.create({
   userPoolId: COGNITO_POOL_ID,
-  tokenUse: 'access',
+  tokenUse: null,
   clientId: process.env.COGNITO_APP_CLIENT_ID,
 });
 const descopeClient = DescopeClient({ projectId: DESCOPE_PROJECT_ID });
 
 exports.handler = async (event) => {
   const token = event.authorizationToken?.replace('Bearer ', '');
-  if (!token) return generatePolicy('user', 'Deny', event.methodArn);
+  if (!token) return generatePolicy('anonymous', 'Deny', event.methodArn);
 
   try {
     // Decode inside the try so a malformed token gets Deny, not an error.
     // Route on the exact expected issuer (same rule as the Express dual-validation middleware).
     const iss = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).iss ?? '';
+    let context;
     if (iss === COGNITO_ISSUER) {
-      await cognitoVerifier.verify(token);
+      const p = await cognitoVerifier.verify(token);
+      context = { sub: p.sub, email: p.email ?? '', roles: (p['cognito:groups'] ?? []).join(','), source: 'cognito' };
     } else if (iss === DESCOPE_PROJECT_ID || iss.endsWith(`/${DESCOPE_PROJECT_ID}`)) {
-      await descopeClient.validateSession(token);
+      const { token: t } = await descopeClient.validateSession(token);
+      // If data is keyed by the Cognito sub, add the imported `sub` custom attribute to the JWT
+      // with a JWT Template and pass that claim instead of t.sub
+      context = { sub: t.sub, email: t.email ?? '', roles: (t.roles ?? []).join(','), source: 'descope' };
     } else {
       throw new Error('Unknown issuer');
     }
-    return generatePolicy('user', 'Allow', event.methodArn);
+    // Use the verified user as principalId and pass claims in context (values must be strings, numbers or booleans)
+    return generatePolicy(context.sub, 'Allow', event.methodArn, context);
   } catch {
-    return generatePolicy('user', 'Deny', event.methodArn);
+    return generatePolicy('anonymous', 'Deny', event.methodArn);
   }
 };
 
-function generatePolicy(principalId, effect, resource) {
+function generatePolicy(principalId, effect, resource, context) {
   return {
     principalId,
     policyDocument: {
       Version: '2012-10-17',
       Statement: [{ Action: 'execute-api:Invoke', Effect: effect, Resource: resource }]
-    }
+    },
+    ...(context && { context }),
   };
 }
 ```
+
+**Handlers must change how they read the user.** A Cognito User Pools authorizer exposed token claims as `event.requestContext.authorizer.claims.*` (for example `claims.sub`, `claims['cognito:groups']`). A Lambda authorizer exposes its `context` as `event.requestContext.authorizer.*` (`authorizer.sub`, and `authorizer.roles` as a comma-separated string). Update every handler that reads `authorizer.claims`.
 
 ---
 
@@ -1195,7 +1207,7 @@ Descope does not replace Identity Pools. Configure Descope as a federated OIDC i
 
 - Descope OIDC provider URL: the `iss` of a real Descope session token from your project after enabling the AWS API Gateway JWT Template, which makes it a URL such as `https://api.descope.com/{projectId}` — don't hardcode it
 - The IAM OIDC provider checks `aud`, which Descope doesn't set by default: enable the AWS API Gateway JWT Template (sets `aud` to the Project ID) or add `aud` via Custom Claims, and register the Project ID as the client ID / audience
-- Modify the Identity Pool trust policy to accept tokens from Descope's issuer
+- Register Descope as an IAM OIDC identity provider, then add it to the Identity Pool's authentication providers (OpenID Connect providers). Keep the IAM roles' existing trust policy on `cognito-identity.amazonaws.com`, with its conditions on the pool ID (`cognito-identity.amazonaws.com:aud`) and `amr: authenticated`. Don't add a direct `sts:AssumeRoleWithWebIdentity` trust on the Descope issuer: that bypasses the Identity Pool and its role mapping
 - Users authenticate via Descope, then exchange the Descope session token for temporary AWS IAM credentials through the Identity Pool as before
 
 ---
@@ -1324,6 +1336,7 @@ DESCOPE_MANAGEMENT_KEY=Kxxx...           # Only for admin/management operations
 - [ ] Before importing, create custom attributes in Console (Users page → Custom Attributes tab): `sub` and `username` (String) — the tool writes them but auto-creates only `custom:*` attributes — plus `passwordMigrated` (Boolean) if using JIT
 - [ ] Decide which Cognito groups are roles and which are organizations (tenants) — the tool turns every group into a project-level role
 - [ ] Review the tool's limitations: email-only login ID, activates all users regardless of status, no tenant logic (modify the tool for multi-pool or tenant imports)
+- [ ] Count disabled and `UNCONFIRMED` Cognito users, and plan to skip or deactivate them in Descope (required for disabled users)
 - [ ] Enable `ALLOW_USER_PASSWORD_AUTH` on the Cognito App Client used for JIT
 - [ ] Create Descope project and configure auth flows in Console
 - [ ] Configure social login providers (Google, Apple, etc.) in Console → Authentication Methods → Social Login
@@ -1333,6 +1346,8 @@ DESCOPE_MANAGEMENT_KEY=Kxxx...           # Only for admin/management operations
 **User migration**
 - [ ] Run `python3 src/main.py cognito --dry-run` — verify user count and group count
 - [ ] Run live import and verify user count in Descope Console
+- [ ] Deactivate users who were disabled in Cognito (and `UNCONFIRMED` users unless decided otherwise); verify the counts match
+- [ ] Set `mustResetPassword = true` for `FORCE_CHANGE_PASSWORD` users if not using JIT
 - [ ] Confirm Cognito Groups → Descope Roles mapping is correct
 - [ ] Plan DB remapping if Cognito `sub` is stored as a FK in any table
 

@@ -47,7 +47,7 @@ breaks multi-tenancy analysis in Phase 2.
 | **Social providers** (Google, Facebook, Apple via Cognito federation) | **OAuth Provider** | Configured under Console → Authentication Methods → Social Login. |
 | **Enterprise SAML/OIDC per-org** (separate IdP per customer pool) | **Tenant SSO** | Per-tenant configuration (Tenants → [tenant] → SSO), or self-service via the SSO Setup Suite (paid plans). |
 | **Email/SMS verification templates** | **Templates** | Configured per authentication method in Console. |
-| **FORCE_CHANGE_PASSWORD users** | Custom attribute + Flow condition → forced password reset | During migration, set a custom attribute (e.g., `mustResetPassword: true`) on every user whose Cognito status was `FORCE_CHANGE_PASSWORD`. In the sign-in Flow, add a Condition step after authentication that checks this attribute. If `true`, route the user to a password-reset screen; on completion, set the attribute to `false` with the Update User / custom attribute flow action (a Scriptlet can't update a user; it only writes flow context). This is **not** the same as `authInfo.firstSeen` — `firstSeen` reflects the first login to Descope, not whether the user has ever set a password. Users who complete the reset flow continue as normal password users; the attribute gates them only once. |
+| **FORCE_CHANGE_PASSWORD users** | Custom attribute + Flow condition → forced password reset | After import, set a custom attribute (e.g., `mustResetPassword: true`) on every user whose Cognito status was `FORCE_CHANGE_PASSWORD`; the migration tool doesn't set it, so this is a separate step (list the users with the `list-users` status filter, then update each with the management SDK). In the sign-in Flow, add a Condition step after authentication that checks this attribute. If `true`, route the user to a password-reset screen; on completion, set the attribute to `false` with the Update User / custom attribute flow action (a Scriptlet can't update a user; it only writes flow context). This is **not** the same as `authInfo.firstSeen` — `firstSeen` reflects the first login to Descope, not whether the user has ever set a password. Users who complete the reset flow continue as normal password users; the attribute gates them only once. |
 
 ### Other Descope-specific terms
 
@@ -169,7 +169,7 @@ Descope equivalent — no Flow step needed. In Console → Project Settings → 
 ```json
 { "org_id": "{{user.customAttributes.org_id}}" }
 ```
-The custom attribute must be pre-created in Console → Users page → Custom Attributes tab and populated during user migration.
+The template must use the attribute name as it exists in Descope. The Descope migration tool keeps the `custom:` prefix, so an unmodified import creates `custom:org_id`, not `org_id`, and this template would produce an empty claim. Either import into an attribute named `org_id` (modify the tool to strip the `custom:` prefix, or copy the values after import), or keep `custom:org_id` and confirm the template syntax for a key containing `:` via the Descope MCP. Pre-create the attribute in Console → Users page → Custom Attributes tab before importing.
 
 If the claim value needs a live lookup (the Lambda queried a database or API), add a Connector step in the Flow and a **Custom Claims** action after it that maps the Connector response (`connectors.<key>.*`) into the claim.
 
