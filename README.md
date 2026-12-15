@@ -278,6 +278,34 @@ Guides self-service migrations from Frontegg to Descope across any language or f
 
 </details>
 
+<details>
+<summary><b>fusionauth-to-descope</b> — Migrate applications from FusionAuth to Descope</summary>
+
+Guides self-service migrations from FusionAuth (self-hosted or FusionAuth Cloud) to Descope across any language or framework. FusionAuth is an OIDC-first identity server built from tenants, applications, registrations, application roles, and groups, extended with themes, lambdas, and webhooks — so the skill first settles what each FusionAuth tenant and application becomes in Descope, maps each feature in use, analyzes auth touchpoints, produces a reviewed `MIGRATION-PLAN.md`, then executes the migration. Uses the Descope MCP when available to verify SDK method names and option shapes.
+
+**Use when:**
+- "Migrate my app from FusionAuth to Descope"
+- "Replace FusionAuth with Descope"
+- "Our app uses @fusionauth/react-sdk / @fusionauth/typescript-client / next-auth with the FusionAuth provider — switch to Descope"
+- "How do FusionAuth tenants / registrations / lambdas / identity providers map to Descope?"
+- "We're moving off FusionAuth"
+
+**Covers:**
+- Integration-style detection (FusionAuth SDK + Hosted Backend, DPoP, generic OIDC libraries such as next-auth/Spring/ASP.NET, custom forms on the Login API), including keeping an OIDC library and repointing it at Descope
+- Feature mappings: tenants → Projects or Tenants, applications/registrations/roles/groups → Descope RBAC, hosted pages and themes → Flows + Styles, lambdas → JWT Templates/Flow steps/Connectors, identity providers → tenant SSO + OAuth providers, webhooks → Audit Webhook/Connectors, entities → Inbound Apps + Resources + Policies, SCIM → Descope SCIM
+- User migration with password hashes: database export (self-hosted) or support-provided export (Cloud), scheme-by-scheme hash mapping to Descope's import format, TOTP seed import, and a Generic HTTP Connector JIT path against FusionAuth's Login API for schemes Descope can't import
+- FusionAuth-specific gotchas: same email across tenants, `sub` changes, HMAC-signed tokens on Kickstart installs, `app.at`/`app.rt` Hosted Backend cookies, `aud` = application ID, the user-search 10,000-result limit
+- Infrastructure decommission: FusionAuth server, database, search cluster, Kickstart, and Terraform
+
+**Output:**
+- `MIGRATION-PLAN.md` for human review before any code changes
+- Code/config changes across confirmed auth touchpoints
+- Descope Flow, Widget, and Console configuration guidance
+
+**Workflow:** MCP check → scope guard → migration plan (human review) → execution. Never skips ahead.
+
+</details>
+
 
 <details>
 <summary><b>azure-ad-b2c-to-descope</b> — Migrate applications from Azure AD B2C to Descope</summary>
@@ -346,7 +374,7 @@ Translate Descope flow JSON exports into working React BYOS screens that call `s
 - Adding post-auth promotion subflows (e.g. passkey enrollment after login)
 
 **What the skill does:**
-- Asks for exported flow JSONs (main flow + every subflow) before generating anything
+- Reads the main flow and every subflow through the Descope MCP Server when connected, otherwise asks for exported flow JSONs, before generating anything
 - Runs `parse-flow.mjs` to extract screen names, interaction IDs, input `name` props, next-rules, and subflow loaders
 - Generates per-screen React components with correct `state.next(interactionId, payload)` signatures
 - Detects shared screen-name collisions and writes router components with documented disambiguation heuristics
@@ -359,6 +387,30 @@ Translate Descope flow JSON exports into working React BYOS screens that call `s
 - Existing BYOS code paths (if modifying)
 
 **Iron rule:** Ground every BYOS component in the exported flow JSON. Do not guess interaction IDs, output key names, or screen names.
+
+</details>
+
+<details>
+<summary><b>descope-flows</b> - Build new Descope flows with the Descope MCP</summary>
+
+Builds a new Descope flow from a Descope flow template: asks what the request leaves open, looks up actions, context keys and connectors live through the Descope MCP, checks the flow with the server, shows what changed from the template, and imports it only after you confirm the project and the flow id. Builds new flows only; it doesn't edit existing ones.
+
+**Use when:**
+- "Build a sign-up or sign-in flow with email OTP and Google"
+- "Add MFA with an authenticator app for admins only"
+- "Sign in with SSO when the email domain has it, OTP otherwise"
+- "Block bots with reCAPTCHA before sending the code, and fail closed if it's down"
+- "After sign-up, post the new user to our Slack channel"
+
+**What the skill does:**
+- Asks about sign-up, failure handling, audience and values only you know before building
+- Starts from the closest template and keeps what it does unless you ask otherwise
+- Applies security defaults: no account enumeration, fail closed, SSO email binding
+- Checks the flow with an `ImportFlow` dry run, diffs against the template, then asks before importing
+- Reports what was built, changed, checked, assumed and what to review
+
+**Requirements:**
+- Descope MCP installed and authorized
 
 </details>
 
@@ -615,6 +667,12 @@ skills/
 │       ├── implementation-nuances.md - Per-framework patterns, user export/JIT paths, ReBAC and prehook mapping, gotchas
 │       ├── flows-and-widgets.md - Frontegg→Descope lingo map, self-service portal mapping, Flow/Widget guides
 │       └── frontegg-detection-patterns.md - Codebase search commands and known Frontegg env vars
+├── fusionauth-to-descope/
+│   ├── SKILL.md - Three-phase migration workflow (MCP check, plan, execution)
+│   └── references/
+│       ├── implementation-nuances.md - Per-framework patterns, export queries, password hash mapping, JIT path, gotchas
+│       ├── flows-and-widgets.md - FusionAuth→Descope lingo map, self-service and admin surface mapping, Flow/Widget guides
+│       └── fusionauth-detection-patterns.md - Codebase search commands and common FusionAuth env vars
 ├── azure-ad-b2c-to-descope/
 │   ├── SKILL.md - Three-phase migration workflow (MCP check, plan, execution)
 │   └── references/
@@ -637,12 +695,14 @@ skills/
 │       └── report-template.md - Exact report structure and issue-ready finding format
 ├── descope-fga-schema/
 │   └── SKILL.md - DSL grammar, dry-run workflow, data loss guards
-└── descope-byos-builder/
-    ├── SKILL.md - Workflow, iron rule, critical rules, collision heuristics, red flags
-    ├── parse-flow.mjs - Node parser: extracts screen tasks, interaction IDs, form-key name props, subflow loaders
-    └── references/
-        ├── byos-component-patterns.md - Core wiring, screen router, skeleton, and common screen examples
-        └── gotchas.md - 19 silent-failure modes with symptom → root cause → fix, plus pre-ship checklist
+├── descope-byos-builder/
+│   ├── SKILL.md - Workflow, iron rule, critical rules, collision heuristics, red flags
+│   ├── parse-flow.mjs - Node parser: extracts screen tasks, interaction IDs, form-key name props, subflow loaders
+│   └── references/
+│       ├── byos-component-patterns.md - Core wiring, screen router, skeleton, and common screen examples
+│       └── gotchas.md - 19 silent-failure modes with symptom → root cause → fix, plus pre-ship checklist
+└── descope-flows/
+    └── SKILL.md - Template-first flow build workflow, security defaults, Flow JSON reference
 ```
 
 </details>
@@ -650,7 +710,7 @@ skills/
 ## Getting Started with Descope
 
 1. **Create a free account** on our [Sign Up page](https://www.descope.com/sign-up)
-2. **Get your Project ID** from [Settings → Project](https://app.descope.com/settings/project)
+2. **Get your Project ID**: connect the [Descope MCP Server](https://docs.descope.com/mcp/mcp-server) (`https://mcp.descope.com`) and your agent can pick or create a project for you, or copy it from [Settings → Project](https://app.descope.com/settings/project)
 3. **Install the skills** via `npx skills add descope/skills` or the `/plugin` command in Claude Code
 4. **Ask your AI agent** to integrate Descope authentication or set up Terraform
 

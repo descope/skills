@@ -68,7 +68,7 @@ in the background (`autoRefresh` is on by default). `useSession`, `useDescope`,
 ## 2. Run a Flow
 
 `useHostedFlowUrl(flowId)` builds the URL of a Descope-hosted flow. Use the flow ID the user or task
-gives you; the IDs in SKILL.md are examples. For a flow you host yourself, pass your own URL in
+gives you, or one from the Valid Flow IDs table in SKILL.md if none is given. For a flow you host yourself, pass your own URL in
 `flowOptions.url`.
 
 ```tsx
@@ -323,7 +323,7 @@ the only way to prove the flow renders; do it only when asked. To debug, pass `l
 - DO NOT use any SDK hook or `FlowView` outside `AuthProvider`.
 - DO NOT store the session or tokens yourself (AsyncStorage, MMKV, files, Redux persist). The
   SDK already saves them in the Keychain (iOS) and `EncryptedSharedPreferences` (Android).
-- DO NOT invent flow IDs. Use the flow ID you were given; the table in SKILL.md only lists examples.
+- DO NOT invent flow IDs. Use the flow ID the user or task gives you, or one from the Valid Flow IDs table in SKILL.md if none is given.
 - DO NOT use `@descope/react-sdk`, `@descope/web-component` or `@descope/web-js-sdk` in a
   React Native app, and do not render the flow in your own `WebView` or open its URL with
   `Linking`. Use `FlowView`.

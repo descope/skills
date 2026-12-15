@@ -201,9 +201,9 @@ Its delegate methods are `flowViewControllerDidUpdateState`, `flowViewController
 `flowViewControllerShouldShowURL` (return `true` to open links in the browser),
 `flowViewControllerDidCancel`, `flowViewControllerDidFail` and `flowViewControllerDidFinish`.
 
-`DescopeFlow(flowId:)` runs a Descope-hosted flow. Use a flow ID from the Valid Flow IDs table
-in SKILL.md, and create the `DescopeFlow` only after `Descope.setup()`. For a self-hosted flow,
-use `DescopeFlow(url: "<flow-url>")`.
+`DescopeFlow(flowId:)` runs a Descope-hosted flow. Use the flow ID the user or task gives
+you, or one from the Valid Flow IDs table in SKILL.md if none is given. Create the `DescopeFlow`
+only after `Descope.setup()`. For a self-hosted flow, use `DescopeFlow(url: "<flow-url>")`.
 
 To verify, confirm `onReady` (`flowViewDidBecomeReady`) fires. With `.debugLogger` enabled, SDK logs
 appear in the Xcode console prefixed `[DescopeKit]`.
