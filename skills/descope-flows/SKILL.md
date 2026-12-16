@@ -247,7 +247,8 @@ way the Console writes it. Rows there run, but the Console's flow editor can't o
 ### Management flow End
 
 A management flow (a client registration flow, for example) returns its result through the `output` rows of its
-`management-end` task. Each row's `key` is an output name and its `type` sets the value's type:
+`management-end` task. Each row's `key` is an output name. `type` does not convert the value: write `true`, not
+`"true"`.
 
 ```json
 "arguments": {"output": {"type": "inline", "value": [
@@ -255,9 +256,10 @@ A management flow (a client registration flow, for example) returns its result t
   {"key": "reason", "type": "string", "value": "Only approved clients can register"}]}}
 ```
 
-A client registration flow rejects a client by ending with `appRejected` as a boolean `true` (not the string
-`"true"`) and an optional `reason`; the registration then fails with a clear error that includes the reason. Reject
-through this End, not by stopping the flow with an error: an error fails the registration without a clean rejection.
+A client registration flow rejects a client by ending with `appRejected` set to `true` and an optional `reason`; the
+registration then fails with a clear error that includes the reason. A string `"true"` is not a rejection: the client
+is registered. Reject through this End, not by stopping the flow with an error: an error fails the registration
+without a clean rejection.
 
 ### Conditions
 
