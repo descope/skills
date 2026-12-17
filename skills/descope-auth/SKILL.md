@@ -14,7 +14,7 @@ Detect the user's framework and use the appropriate reference:
 | If project has... | Use reference |
 |-------------------|---------------|
 | `next` in package.json | `references/nextjs.md` |
-| `react-native` dependency (bare React Native or Expo); `react-native-web` alone does not count | `references/react-native.md` |
+| `react-native` or `expo` dependency (bare React Native or Expo); `react-native-web` alone does not count | `references/react-native.md` |
 | `react` (no Next.js, no React Native) | `references/react.md` |
 | `@angular/core` in package.json | `references/angular.md` |
 | No frontend framework (plain HTML/JS) | `references/vanilla-js.md` |
