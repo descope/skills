@@ -1,6 +1,6 @@
 ---
 name: descope-auth
-description: Integrate Descope authentication into applications. Use when implementing login, signup, passwordless auth (OTP, Magic Link, Passkeys), OAuth, SSO, or MFA. Detects framework and provides targeted guidance.
+description: Integrate Descope authentication into applications. Use when implementing login, signup, passwordless auth (OTP, Magic Link, Passkeys), OAuth, SSO, or MFA. Detects framework (including React Native and Expo) and provides targeted guidance.
 ---
 
 # Descope Authentication
@@ -14,12 +14,15 @@ Detect the user's framework and use the appropriate reference:
 | If project has... | Use reference |
 |-------------------|---------------|
 | `next` in package.json | `references/nextjs.md` |
-| `react` (no Next.js) | `references/react.md` |
+| `react-native` or `expo` dependency (bare React Native or Expo); `react-native-web` alone does not count | `references/react-native.md` |
+| `react` (no Next.js, no React Native) | `references/react.md` |
 | `@angular/core` in package.json | `references/angular.md` |
 | No frontend framework (plain HTML/JS) | `references/vanilla-js.md` |
 | Native Android app (`com.android.application` in `build.gradle(.kts)`, not Flutter/React Native) | `references/kotlin.md` |
 | Native iOS app (`.xcodeproj`/`.xcworkspace` or iOS `Package.swift`, not Flutter/React Native) | `references/swift.md` |
 | Python/Node.js backend only | `references/backend.md` |
+
+If more than one row matches, use the first match, except that a `react-native` or `expo` dependency (not `react-native-web`) always wins over `next` and `react`: a React Native app in a monorepo gets `references/react-native.md`. If there is no `package.json` yet and the user says they are building a React Native or Expo app, use `references/react-native.md`.
 
 ## Quick Start (all frameworks)
 
@@ -28,9 +31,9 @@ Detect the user's framework and use the appropriate reference:
    2. **Descope MCP Server connected** (it exposes a `session` tool): call `session` with action `listProjects`, show the user the projects' names and IDs, and use the one they pick. Create a new project only when the user asks for one. Name that project on every later call: `projectId` on the `*_read` / `*_write` tools, `args.projectId` on `session` actions. If the `session` tool lists a `selectProject` action, also select the project with it.
    3. **Not connected:** lead with the Descope MCP Server, not the Console: tell the user to connect it at `https://mcp.descope.com` and say that you will then pick or create the project and configure it for them (other regions and per-client setup: https://docs.descope.com/mcp/mcp-server). The user signs in once in the browser; users without a Descope account can sign up there and get a project. Some clients need a restart to pick up a new MCP server. Once connected, go back to sub-step 2 above (`listProjects`).
    4. **User prefers not to use the MCP:** ask for the Project ID from https://app.descope.com/settings/project.
-2. Configure the Project ID per the framework reference (e.g. `NEXT_PUBLIC_DESCOPE_PROJECT_ID=<your-id>` for Next.js, `Descope.setup(...)` for Android and iOS)
+2. Configure the Project ID per the framework reference (e.g. `NEXT_PUBLIC_DESCOPE_PROJECT_ID=<your-id>` for Next.js, `Descope.setup(...)` for Android and iOS, `<AuthProvider projectId="...">` for React Native)
 3. Follow framework-specific reference
-4. **Verify**: After setup, confirm the `<Descope>` component renders the login form. Check the browser console — a missing or invalid Project ID produces a clear `Could not load flows` error.
+4. **Verify**: After setup, confirm the flow renders the login form (the `<Descope>` component on web, `FlowView` in React Native). On web, check the browser console — a missing or invalid Project ID produces a clear `Could not load flows` error.
 
 When the Descope MCP Server is connected, use it for project configuration (e.g. enabling Google login, MFA settings, editing flows) instead of sending the user to the Console. Before any change, make sure the call targets the app's project: name it in `projectId` and confirm the ID matches the Project ID the app is configured with. Then get the user's approval for that change. If the `session` tool lists the `selectProject` and `elevate` actions, also select the project before the first change and call `session` with action `elevate` after the user approves. If the user declines, skip the change.
 
@@ -53,7 +56,7 @@ export default function LoginPage() {
 
 This shows only the component. A real sign-in page must also handle returning users, as described in the next section: see section 2 of `references/nextjs.md`.
 
-For React SPA, Android, iOS, or backend-only setups, see the framework-specific references below.
+For React SPA, React Native, Android, iOS, or backend-only setups, see the framework-specific references below.
 
 ## Session Lifecycle (web apps, REQUIRED)
 
@@ -90,8 +93,8 @@ The framework references show the exact code. Follow them.
 ## DO NOT (Security Guardrails)
 
 - DO NOT parse JWTs manually - always use SDK's `validateSession()`
-- DO NOT store tokens in localStorage (web), plain SharedPreferences (Android), or UserDefaults (iOS) - SDK handles this securely
-- DO NOT invent flow IDs - only use IDs from the table above
+- DO NOT store tokens in localStorage (web), plain SharedPreferences (Android), UserDefaults (iOS), or AsyncStorage (React Native) - SDK handles this securely
+- DO NOT invent flow IDs - only use IDs from the table above, unless the user or task gives you a specific flow ID
 - DO NOT skip server-side validation - always validate on backend
 - DO NOT expose DESCOPE_MANAGEMENT_KEY in client code
 - DO NOT show the login flow before `useSession()` finishes loading, and DO NOT send every signed-in user to a fixed page such as `/` or `/dashboard`. Return them to `next`
@@ -105,4 +108,5 @@ The framework references show the exact code. Follow them.
 - `references/vanilla-js.md` - Vanilla JavaScript / plain HTML integration
 - `references/kotlin.md` - Kotlin / Android integration (Native Flows)
 - `references/swift.md` - Swift / iOS integration (Native Flows, SwiftUI and UIKit)
+- `references/react-native.md` - React Native / Expo integration (FlowView)
 - `references/backend.md` - Backend session validation

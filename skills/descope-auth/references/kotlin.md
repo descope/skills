@@ -58,8 +58,9 @@ Either way, in `onSuccess` hand the session to the session manager and switch th
 signed-in state right there. The launch check (section 3) only runs when a screen is created,
 and the session manager calls no listener for a new sign-in.
 
-`DescopeFlow.hosted(flowId)` runs a Descope-hosted flow. Use a flow ID from the Valid Flow
-IDs table in SKILL.md. For a self-hosted flow, use `DescopeFlow("<flow-url>")`. The
+`DescopeFlow.hosted(flowId)` runs a Descope-hosted flow. Use the flow ID the user or task
+gives you, or one from the Valid Flow IDs table in SKILL.md if none is given. For a
+self-hosted flow, use `DescopeFlow("<flow-url>")`. The
 listener's fourth method, `onNavigation(uri)`, is optional.
 
 To verify, confirm `onReady()` fires. With `DescopeLogger.debugLogger` enabled, SDK logs
