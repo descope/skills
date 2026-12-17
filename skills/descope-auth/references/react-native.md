@@ -27,7 +27,7 @@ npm install @descope/react-native-sdk
 cd ios && pod install && cd ..   # iOS only
 ```
 
-`0.13.1` is the version this reference was verified against, not necessarily the latest. Check
+`0.14.0` is the version this reference was verified against, not necessarily the latest. Check
 the latest on npm and pin that exact version. The package is `@descope/react-native-sdk` (the
 repo is called `descope-react-native`). It needs iOS 13+ and Android `minSdk` 24+. On Xcode 26+
 with React Native older than 0.84, an `fmt` build error that is not specific to this SDK can
@@ -52,7 +52,7 @@ export default function App() {
   return (
     <AuthProvider
       projectId="<project-id>"
-      // baseUrl="https://auth.example.com" // only if using a custom domain
+      // baseUrl="https://auth.example.com" // custom domain; required if the project returns tokens in cookies
     >
       <Main />
     </AuthProvider>
@@ -94,7 +94,7 @@ function SignInScreen() {
         }
       }}
       onError={(error: DescopeError) => {
-        console.error('Flow failed', error.errorCode, error.errorDescription);
+        console.error('Flow failed', error.errorCode, error.errorMessage ?? error.errorDescription, error.traceId);
       }}
     />
   );
@@ -105,22 +105,46 @@ function SignInScreen() {
 screen that renders from `session` switches to the signed-in UI by itself. Give `FlowView` a
 size (`flex: 1`); a native view with no size can collapse to zero height.
 
-Redirect methods (Magic Link, OAuth, SSO) need deep links and are out of scope here; see the SDK docs.
+Redirect methods (Magic Link, OAuth, SSO) need deep links and are out of scope here; see the SDK README ("Running Flows") and the `FlowView` docs.
+They use `FlowView`'s `deepLink` prop and the `flowOptions` fields `oauthRedirect` (Android only), `iosOAuthNativeProvider` and `androidOAuthNativeProvider`.
+The default `sign-up-or-in` flow can show Google or Apple buttons, which need native setup: the Sign in with Apple capability on iOS, and on Android a Web application OAuth client for Google.
 
 ## 3. Check the Session on Launch
 
 ```tsx
+// Hermes provides atob; React Native's TypeScript config has no DOM types, so declare it.
+declare const atob: (data: string) => string;
+
+// True when the JWT's `exp` has passed. Unreadable tokens count as not expired (the SDK does
+// the same); the server rejects them anyway.
+function isExpired(jwt: string): boolean {
+  try {
+    const part = (jwt.split('.')[1] ?? '').replace(/-/g, '+').replace(/_/g, '/');
+    const { exp } = JSON.parse(atob(part + '='.repeat((4 - (part.length % 4)) % 4))) as { exp?: number };
+    return typeof exp === 'number' && exp * 1000 <= Date.now();
+  } catch {
+    return false;
+  }
+}
+
 function Main() {
-  const { session, isSessionLoading } = useSession();
+  const { session, isSessionLoading, clearSession } = useSession();
+  const expired = !!session && isExpired(session.refreshJwt);
+
+  useEffect(() => {
+    if (expired) clearSession().catch(() => {}); // the SDK keeps an expired saved session
+  }, [expired, clearSession]);
 
   if (isSessionLoading) return <ActivityIndicator />; // saved session still loading
-  return session ? <HomeScreen /> : <SignInScreen />;
+  return session && !expired ? <HomeScreen /> : <SignInScreen />;
 }
 ```
 
 Always wait for `isSessionLoading` to be `false` before choosing a screen; otherwise a signed-in
 user briefly sees the signed-out UI. `session` is `undefined` when nobody is signed in. Render
-from `session`, not from your own "signed in" state.
+from `session`, not from your own "signed in" state. The SDK loads the saved session without
+checking its expiry, and its background refresh skips an expired refresh JWT, so check
+`refreshJwt` yourself as above (an expired `sessionJwt` alone is fine: it gets refreshed).
 
 ## 4. Access User Data
 
@@ -163,13 +187,14 @@ Use `descope.logoutAll(...)` to sign the user out on every device.
 ## 6. Call Your Backend
 
 ```tsx
-const { refreshSessionIfAboutToExpire } = useSession();
+const { session, refreshSessionIfAboutToExpire } = useSession();
 
 async function callBackend(path: string) {
-  const session = await refreshSessionIfAboutToExpire(); // refreshes if it expires within 60 s
-  if (!session) throw new Error('Not signed in');
+  // refreshes if it expires within 60 s; rejects on a network error, so fall back to the saved session
+  const fresh = await refreshSessionIfAboutToExpire().catch(() => session);
+  if (!fresh) throw new Error('Not signed in');
   return fetch(`https://api.example.com${path}`, {
-    headers: { Authorization: `Bearer ${session.sessionJwt}` },
+    headers: { Authorization: `Bearer ${fresh.sessionJwt}` },
   });
 }
 ```
@@ -182,7 +207,7 @@ server. See `references/backend.md`.
 
 ```tsx
 // App.tsx
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ActivityIndicator, Button, StyleSheet, Text, View } from 'react-native';
 import {
   AuthProvider,
@@ -192,6 +217,18 @@ import {
   useSession,
 } from '@descope/react-native-sdk';
 import type { DescopeError } from '@descope/react-native-sdk';
+
+declare const atob: (data: string) => string; // Hermes provides it; no DOM types in React Native
+
+function isExpired(jwt: string): boolean {
+  try {
+    const part = (jwt.split('.')[1] ?? '').replace(/-/g, '+').replace(/_/g, '/');
+    const { exp } = JSON.parse(atob(part + '='.repeat((4 - (part.length % 4)) % 4))) as { exp?: number };
+    return typeof exp === 'number' && exp * 1000 <= Date.now();
+  } catch {
+    return false;
+  }
+}
 
 function SignInScreen() {
   const { manageSession } = useSession();
@@ -208,7 +245,7 @@ function SignInScreen() {
           console.error('Could not save the session', e);
         }
       }}
-      onError={(error: DescopeError) => console.error('Flow failed', error.errorCode)}
+      onError={(error: DescopeError) => console.error('Flow failed', error.errorCode, error.traceId)}
     />
   );
 }
@@ -219,7 +256,7 @@ function HomeScreen() {
   const user = session?.user;
 
   async function callBackend(path: string) {
-    const fresh = await refreshSessionIfAboutToExpire();
+    const fresh = await refreshSessionIfAboutToExpire().catch(() => session); // offline: use the saved one
     if (!fresh) throw new Error('Not signed in');
     const res = await fetch(`https://api.example.com${path}`, {
       headers: { Authorization: `Bearer ${fresh.sessionJwt}` },
@@ -240,16 +277,20 @@ function HomeScreen() {
   return (
     <View style={styles.center}>
       <Text>{user?.email ?? user?.loginIds?.[0]}</Text>
-      <Button title="Call backend" onPress={() => callBackend('/me')} />
+      <Button title="Call backend" onPress={() => callBackend('/me').catch((e) => console.error('Backend call failed', e))} />
       <Button title="Log out" onPress={logout} />
     </View>
   );
 }
 
 function Main() {
-  const { session, isSessionLoading } = useSession();
+  const { session, isSessionLoading, clearSession } = useSession();
+  const expired = !!session && isExpired(session.refreshJwt);
+  useEffect(() => {
+    if (expired) clearSession().catch(() => {});
+  }, [expired, clearSession]);
   if (isSessionLoading) return <ActivityIndicator style={styles.center} />;
-  return session ? <HomeScreen /> : <SignInScreen />;
+  return session && !expired ? <HomeScreen /> : <SignInScreen />;
 }
 
 export default function App() {
@@ -274,7 +315,8 @@ const styles = StyleSheet.create({
 - `isSessionLoading` — `true` until the saved session has been loaded
 - `manageSession(jwtResponse)` — save a new sign-in; throws if the response has no refresh JWT or user
 - `refreshSessionIfAboutToExpire()` — returns the session, refreshed if it expires within 60 s;
-  if the refresh fails it returns the unchanged session, and `undefined` when nobody is signed in
+  if the server rejects the refresh it returns the unchanged session, and `undefined` when nobody
+  is signed in. A network error (offline) makes it reject: catch it
 - `clearSession()`, `updateUser(user)`, `updateTokens(sessionJwt, refreshJwt)`
 
 Also exported: `AuthProvider`, `FlowView`, `useDescope`, `useHostedFlowUrl`, and
@@ -306,7 +348,7 @@ the only way to prove the flow renders; do it only when asked. To debug, pass `l
 
 | Mistake | Fix |
 |---|---|
-| Using `useSession`, `useDescope`, `useHostedFlowUrl` or `FlowView` outside `AuthProvider` | They throw (`useDescope` throws when you call one of its methods). Wrap the whole app |
+| Using `useSession`, `useDescope`, `useHostedFlowUrl` or `FlowView` outside `AuthProvider` | They throw as soon as they are called, `useDescope` included. Wrap the whole app |
 | Choosing a screen before `isSessionLoading` is `false` | Show a loader first, then render from `session` |
 | `FlowView` has no size and the flow is not visible | Give it `style={{ flex: 1 }}` inside a sized parent |
 | Flow finishes but the app stays signed out | Call `await manageSession(jwtResponse)` in `onSuccess` |
@@ -316,7 +358,7 @@ the only way to prove the flow renders; do it only when asked. To debug, pass `l
 | Guessing the package name `descope-react-native` | The npm package is `@descope/react-native-sdk` |
 | iOS build fails after install, or the native view is missing | Run `pod install` and rebuild; an Expo app requires a development build |
 | `descope.logout` can reject (for example offline) and leave the user signed in locally | Wrap `logout` in try/catch and always call `clearSession()` |
-| Backend returns 401 after the refresh token expired | Call `clearSession()` so the user returns to sign-in (the SDK does not clear an expired session on launch) |
+| Backend returns 401 after the refresh token expired | Call `clearSession()` so the user returns to sign-in. The SDK does not clear an expired session on launch: check `refreshJwt` on launch (section 3) |
 
 ## DO NOT
 
