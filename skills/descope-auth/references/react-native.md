@@ -190,14 +190,19 @@ Use `descope.logoutAll(...)` to sign the user out on every device.
 const { session, refreshSessionIfAboutToExpire } = useSession();
 
 async function callBackend(path: string) {
-  // refreshes if it expires within 60 s; rejects on a network error, so fall back to the saved session
-  const fresh = await refreshSessionIfAboutToExpire().catch(() => session);
+  // refreshes if it expires within 60 s; rejects on a network error
+  const fresh = await refreshSessionIfAboutToExpire().catch((e) => {
+    if (!session || isExpired(session.sessionJwt)) throw e; // don't send an expired token
+    return session; // offline, but the saved session JWT is still valid
+  });
   if (!fresh) throw new Error('Not signed in');
   return fetch(`https://api.example.com${path}`, {
     headers: { Authorization: `Bearer ${fresh.sessionJwt}` },
   });
 }
 ```
+
+`isExpired` is the helper from section 3.
 
 Send the **session** JWT (`sessionJwt`), never the refresh JWT. Outside a component,
 `getCurrentSessionToken()` returns the latest session JWT. Always validate the token on the
