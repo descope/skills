@@ -256,7 +256,10 @@ function HomeScreen() {
   const user = session?.user;
 
   async function callBackend(path: string) {
-    const fresh = await refreshSessionIfAboutToExpire().catch(() => session); // offline: use the saved one
+    const fresh = await refreshSessionIfAboutToExpire().catch((e) => {
+      if (!session || isExpired(session.sessionJwt)) throw e; // don't send an expired token and trip the 401 sign-out
+      return session; // offline, but the saved session JWT is still valid
+    });
     if (!fresh) throw new Error('Not signed in');
     const res = await fetch(`https://api.example.com${path}`, {
       headers: { Authorization: `Bearer ${fresh.sessionJwt}` },
