@@ -102,7 +102,7 @@ from this table before writing any server code:
 | Let users edit their own profile or auth methods | [User Profile widget](https://docs.descope.com/widgets/users) or the `update-user` flow | Backend endpoint calling the Management SDK |
 | Let tenant admins manage their tenant's users, roles or SSO | [Admin widgets](https://docs.descope.com/widgets/admins) with the admin's own session | Management Key in the frontend or a pass-through API |
 | Call your own API from a service or cron job | OAuth `client_credentials` on an Inbound App, with the API as a Resource (or an Access Key) | Management Key |
-| Use a user's third-party token (Google, Slack...) from an agent or MCP server | Fetch it from Connections with the user's or MCP server's access token (`Bearer <ProjectID>:<access token>`), so policies apply | Management Key, which bypasses policies |
+| Use a user's third-party token (Google Drive, Slack...) from your backend, an agent or an MCP server | A Connection, with your API registered as a Resource between the client and the vault. Users connect once with their own session (`sdk.outbound.connect` or a flow). The Resource validates the user's JWT and fetches with `Bearer <ProjectID>:<user JWT>` (or the Resource token from a token exchange), and a Delegated access policy allows the fetch. See `references/backend.md` | Management Key, which bypasses policies; fetching the token in the browser |
 | Create or change *other* users with no user present (billing webhook, migration, admin tooling) | Management Key, server-only env var, dedicated key with only the roles the job needs | Hardcoding it, or exposing it to the client |
 
 ## DO NOT (Security Guardrails)
