@@ -30,6 +30,37 @@ async function validateRequest(req: Request) {
 }
 ```
 
+### Checking roles and permissions (Node.js)
+
+Roles and permissions are claims in the session token. Read them from the validated
+session. No Management Key and no extra API call:
+
+```typescript
+import express from 'express';
+
+const app = express();
+
+app.delete('/records/:id', async (req, res) => {
+  const token = req.headers.authorization?.replace('Bearer ', '');
+  if (!token) return res.status(401).json({ error: 'Unauthorized' });
+
+  let authInfo;
+  try {
+    authInfo = await descope.validateSession(token);
+  } catch {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  // Project-level roles. For tenant roles use validateTenantRoles(authInfo, tenantId, [...]).
+  if (!descope.validateRoles(authInfo, ['admin'])) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+
+  // ...delete the record
+  return res.status(204).end();
+});
+```
+
 ## Python
 
 Install the SDK:

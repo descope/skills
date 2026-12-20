@@ -90,6 +90,21 @@ The framework references show the exact code. Follow them.
 | SSO | Enterprise SAML/OIDC |
 | Passwords | Traditional auth (not recommended) |
 
+## Choosing a Credential (CRITICAL)
+
+Most app code needs only the Project ID and the user's session. Pick the credential
+from this table before writing any server code:
+
+| The code needs to... | Use | Not |
+|---|---|---|
+| Read the signed-in user's own email, name or custom attributes | Client: `useUser()` / `me()`. Server: add a JWT template claim (e.g. `"email": "{{user.email}}"`) and read it from the validated session | Management Key |
+| Check the caller's roles or permissions | Validate the session (`validateSession`, `session()`) and read roles/permissions from its claims (`validateRoles`, `validatePermissions`) | Management Key |
+| Let users edit their own profile or auth methods | [User Profile widget](https://docs.descope.com/widgets/users) or the `update-user` flow | Backend endpoint calling the Management SDK |
+| Let tenant admins manage their tenant's users, roles or SSO | [Admin widgets](https://docs.descope.com/widgets/admins) with the admin's own session | Management Key in the frontend or a pass-through API |
+| Call your own API from a service or cron job | OAuth `client_credentials` on an Inbound App, with the API as a Resource (or an Access Key) | Management Key |
+| Use a user's third-party token (Google, Slack...) from an agent or MCP server | Fetch it from Connections with the user's or MCP server's access token (`Bearer <ProjectID>:<access token>`), so policies apply | Management Key, which bypasses policies |
+| Create or change *other* users with no user present (billing webhook, migration, admin tooling) | Management Key, server-only env var, dedicated key with only the roles the job needs | Hardcoding it, or exposing it to the client |
+
 ## DO NOT (Security Guardrails)
 
 - DO NOT parse JWTs manually - always use SDK's `validateSession()`
@@ -97,6 +112,7 @@ The framework references show the exact code. Follow them.
 - DO NOT invent flow IDs - only use IDs from the table above, unless the user or task gives you a specific flow ID
 - DO NOT skip server-side validation - always validate on backend
 - DO NOT expose DESCOPE_MANAGEMENT_KEY in client code
+- DO NOT add a Management Key to an app by default, or use one to read or update the signed-in user's own data (see "Choosing a Credential")
 - DO NOT show the login flow before `useSession()` finishes loading, and DO NOT send every signed-in user to a fixed page such as `/` or `/dashboard`. Return them to `next`
 - DO NOT redirect to a `next` value without checking it is an in-app path
 
