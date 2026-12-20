@@ -10,8 +10,10 @@ npm install @descope/nextjs-sdk
 
 ```bash
 NEXT_PUBLIC_DESCOPE_PROJECT_ID=<project-id>
-DESCOPE_MANAGEMENT_KEY=<management-key>  # For server-side management operations
 ```
+
+Sign-in, session validation and reading the signed-in user need only the Project ID.
+Don't add a Management Key unless a feature needs one (see section 6).
 
 ## 1. Wrap App with AuthProvider and SessionKeeper
 
@@ -346,29 +348,59 @@ export function SaveForm({ id }: { id: string }) {
 The server action still checks `session()` itself and rejects the call when it is
 `undefined`. The client-side wait only avoids failing a user whose session is valid.
 
-## 6. Loading the Full User Profile Server-Side
+## 6. Reading the Signed-In User's Own Details
 
-`session()`/`getSession(req)` only return what's in the JWT. To fetch the full user
-record for the already-authenticated `sub` (e.g. custom attributes not in the
-token), use `createSdk()`:
+The signed-in user's own email, name and custom attributes never need a Management
+Key. Pick the option that matches where the code runs:
 
-```typescript
-import { createSdk, session } from '@descope/nextjs-sdk/server';
+| Where you need it | Use |
+|---|---|
+| Client component | `useUser()` from `@descope/nextjs-sdk/client` (section 4). `user` includes `email`, `name` and `customAttributes`. |
+| Server (route handler, Server Component, server action) | Add the attribute to the session JWT, then read it from `session()`. No extra API call per request. |
 
-const sdk = createSdk({
-  projectId: process.env.NEXT_PUBLIC_DESCOPE_PROJECT_ID,
-  managementKey: process.env.DESCOPE_MANAGEMENT_KEY,
-});
+To add claims, put them in the project's user JWT template:
 
-export async function GET() {
-  const currentSession = await session();
-  if (!currentSession) return new Response('Unauthorized', { status: 401 });
-
-  const { ok, data: user } = await sdk.management.user.load(currentSession.token.sub);
-  if (!ok) return new Response('User not found', { status: 404 });
-  return Response.json(user);
+```json
+{
+  "email": "{{user.email}}",
+  "plan": "{{user.customAttributes.plan}}"
 }
 ```
 
-Never expose `DESCOPE_MANAGEMENT_KEY` to client code — only use `createSdk` in
-server-only files (route handlers, server components, server actions).
+With the Descope MCP Server connected, check `readProjectSettings` first. If a user
+template is already selected, add the claims to it (`LoadJwtTemplate`,
+`ValidateJwtTemplate`, `UpdateJwtTemplate`) rather than replacing it. Otherwise apply
+the `default-user-jwt` library entry with `applyJwtTemplate` and select it with
+`updateProjectSettings` (`userTemplateId`). The claims appear after the user's next
+sign-in or session refresh.
+
+```typescript
+// src/app/api/me/route.ts
+import { session } from '@descope/nextjs-sdk/server';
+
+export async function GET() {
+  const currentSession = await session();
+  if (!currentSession) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const { sub, email, plan } = currentSession.token;
+  return Response.json({ userId: sub, email, plan });
+}
+```
+
+To let users **change** their own name, phone or email, embed the
+[User Profile widget](https://docs.descope.com/widgets/users) or run the `update-user`
+flow. Both act with the user's own session. Don't build a backend endpoint that
+calls the Management SDK for this.
+
+### When a Management Key is right
+
+A Management Key is for privileged backend work that acts on users other than the
+caller, or with no user present: provisioning users from a billing webhook,
+migrations, admin tooling outside the Admin widgets. It bypasses roles and
+policies, so:
+
+- Read it from a server-only env var (`DESCOPE_MANAGEMENT_KEY`, never
+  `NEXT_PUBLIC_*`) and use `createSdk({ projectId, managementKey })` only in
+  server-only files.
+- Create a dedicated key with only the roles that job needs.
+- Don't add it to a new app's `.env` by default. Add it when a feature needs it.

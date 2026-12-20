@@ -30,6 +30,37 @@ async function validateRequest(req: Request) {
 }
 ```
 
+### Checking roles and permissions (Node.js)
+
+Roles and permissions are claims in the session token. Read them from the validated
+session. No Management Key and no extra API call:
+
+```typescript
+import express from 'express';
+
+const app = express();
+
+app.delete('/records/:id', async (req, res) => {
+  const token = req.headers.authorization?.replace('Bearer ', '');
+  if (!token) return res.status(401).json({ error: 'Unauthorized' });
+
+  let authInfo;
+  try {
+    authInfo = await descope.validateSession(token);
+  } catch {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  // Project-level roles. For tenant roles use validateTenantRoles(authInfo, tenantId, [...]).
+  if (!descope.validateRoles(authInfo, ['admin'])) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+
+  // ...delete the record
+  return res.status(204).end();
+});
+```
+
 ## Python
 
 Install the SDK:
@@ -54,8 +85,76 @@ def validate_session(token: str):
         return None
 ```
 
+## Using a User's Third-Party Token (Connections)
+
+When users connect an external service (Google Drive, Slack, HubSpot...) and your
+backend calls it on their behalf, store the token in a Descope Connection and fetch
+it with the **user's access token**, not a Management Key. A fetch with the user's
+token runs your policies and only returns that user's token. A Management Key skips
+policies and can read any user's token.
+
+The fetch accepts a token the user **consented** to: an Inbound App access token from
+the authorization code flow (or device / CIBA), or the access token an MCP server
+received. A session token from a Descope Flow login and a token from a token exchange
+carry no consent, so the fetch rejects them. No `outbound.token.fetch` scope is needed:
+policies and the Resource-to-Connection scope mapping decide what comes back.
+
+Setup:
+
+1. Create the Connection (e.g. `google-drive`) in Agentic Identity Hub → Connections,
+   with the scopes your app needs.
+2. Register your API as a Resource (Connect → Resources), and map its scopes to the
+   Connection's scopes. The API sits between the browser and the vault, so the
+   third-party token never reaches the client.
+3. Create an Inbound App for your frontend. The user signs in through it with the
+   authorization code flow and PKCE, requesting your API as the `resource`, and
+   consents once. The resulting access token has your API in `aud`.
+4. Users connect the service once (`sdk.outbound.connect('google-drive', ...)` or the
+   connect action in a Flow).
+5. Add a policy with the **Delegated access (token exchange)** grant type that targets
+   the Connection. Without it the fetch is denied.
+
+At request time, validate the access token for your API's audience, then fetch with it:
+
+```typescript
+const API_AUDIENCE = process.env.API_RESOURCE_URL!; // your Resource's identifier
+
+app.get('/drive/files', async (req, res) => {
+  const accessToken = req.headers.authorization?.replace('Bearer ', '');
+  if (!accessToken) return res.status(401).json({ error: 'Unauthorized' });
+
+  let authInfo;
+  try {
+    authInfo = await descope.validateSession(accessToken, { audience: API_AUDIENCE });
+  } catch {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  const resp = await fetch('https://api.descope.com/v1/mgmt/outbound/app/user/token/latest', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${process.env.DESCOPE_PROJECT_ID}:${accessToken}`,
+    },
+    body: JSON.stringify({ appId: 'google-drive', userId: authInfo.token.sub }),
+  });
+  if (!resp.ok) return res.status(403).json({ error: 'Google Drive not connected or not allowed' });
+  const { token } = await resp.json();
+
+  const files = await fetch('https://www.googleapis.com/drive/v3/files', {
+    headers: { Authorization: `Bearer ${token.accessToken}` },
+  });
+  return res.json(await files.json()); // return results, never the Google token
+});
+```
+
+Use your custom domain instead of `api.descope.com` if the project has one. Inside an
+MCP server, the MCP SDKs do the fetch for you (e.g. `extra.getOutboundToken('google-drive')`
+in `@descope/mcp-express`).
+
 ## DO NOT
 
+- DO NOT use a Management Key to fetch a user's Connection token for a request that user made
 - DO NOT decode JWTs manually with `jsonwebtoken` or `PyJWT`
 - DO NOT skip validation on "internal" endpoints
 - DO NOT cache validation results for too long (tokens expire)
