@@ -56,6 +56,12 @@ Keep these functions as plain `def`. FastAPI then runs them in a worker thread w
 
 For roles that belong to a tenant, use `validate_tenant_roles(session, tenant_id, [role])`.
 
+### Check the `aud` claim
+
+`audience` needs an `aud` claim in the session token. Newer projects put the project ID there through the default JWT Template. Projects without that template issue session tokens with no `aud`, and then this check rejects every signed-in user with a `401`.
+
+Before you finish, decode the payload of a real session token to inspect it (for debugging only). If `aud` is missing, ask the user to choose: add `aud` with the project ID in a [JWT Template](https://docs.descope.com/management/token/jwt-templates), or leave out `audience`. The SDK still validates the signature, issuer, and expiration without it.
+
 ## 2. Protect the Endpoints
 
 ```python
@@ -118,7 +124,7 @@ export async function apiFetch(path, options = {}) {
 ## DO NOT
 
 - DO NOT decode tokens with `PyJWT` or `python-jose`
-- DO NOT leave out `audience` when you validate a session
+- DO NOT leave out `audience` when session tokens have an `aud` claim
 - DO NOT catch only `AuthException` around `validate_session`, because a wrong audience or a bad signature then returns a `500`
 - DO NOT put a role check inside that `try` block, because that turns a `403` into a `401`
 - DO NOT set `allow_origins=["*"]` in production
