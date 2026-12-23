@@ -20,9 +20,13 @@ Detect the user's framework and use the appropriate reference:
 | No frontend framework (plain HTML/JS) | `references/vanilla-js.md` |
 | Native Android app (`com.android.application` in `build.gradle(.kts)`, not Flutter/React Native) | `references/kotlin.md` |
 | Native iOS app (`.xcodeproj`/`.xcworkspace` or iOS `Package.swift`, not Flutter/React Native) | `references/swift.md` |
-| Python/Node.js backend only | `references/backend.md` |
+| `express` in package.json | `references/express.md` |
+| `fastapi` in `requirements.txt` or `pyproject.toml` | `references/fastapi.md` |
+| Any other Python/Node.js backend | `references/backend.md` |
 
-If more than one row matches, use the first match, except that a `react-native` or `expo` dependency (not `react-native-web`) always wins over `next` and `react`: a React Native app in a monorepo gets `references/react-native.md`. If there is no `package.json` yet and the user says they are building a React Native or Expo app, use `references/react-native.md`.
+The last three rows are backends. When the app has a frontend and a separate backend (e.g. React with FastAPI or Express), use one frontend reference **and** one backend reference: the frontend signs users in, and the backend validates every request. When Express serves its own HTML pages, use `references/express.md` alone.
+
+If more than one frontend row matches, use the first match, except that a `react-native` or `expo` dependency (not `react-native-web`) always wins over `next` and `react`: a React Native app in a monorepo gets `references/react-native.md`. If there is no `package.json` yet and the user says they are building a React Native or Expo app, use `references/react-native.md`.
 
 ## Quick Start (all frameworks)
 
@@ -109,4 +113,6 @@ The framework references show the exact code. Follow them.
 - `references/kotlin.md` - Kotlin / Android integration (Native Flows)
 - `references/swift.md` - Swift / iOS integration (Native Flows, SwiftUI and UIKit)
 - `references/react-native.md` - React Native / Expo integration (FlowView)
-- `references/backend.md` - Backend session validation
+- `references/express.md` - Express login page, session middleware, and role checks
+- `references/fastapi.md` - FastAPI session dependency, role checks, CORS, and React API calls
+- `references/backend.md` - Session validation for other Node.js and Python backends

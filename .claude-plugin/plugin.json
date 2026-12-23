@@ -1,7 +1,7 @@
 {
   "name": "descope-skills",
   "description": "Descope authentication skills: integration, Auth0/Okta/WorkOS/Stytch/PingOne/Frontegg/FusionAuth/Cognito migration, Terraform, FGA authorization schemas, security review, BYOS custom UI, and Descope flows",
-  "version": "1.5.1",
+  "version": "1.5.3",
   "author": {
     "name": "Descope",
     "email": "support@descope.com"

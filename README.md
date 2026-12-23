@@ -22,6 +22,8 @@ Integrate Descope authentication into applications with support for passwordless
 - Kotlin / Android (Native Flows with session management)
 - Swift / iOS (Native Flows with session management)
 - React Native / Expo (Native Flows with session management)
+- Express (login page, session middleware, and role checks)
+- FastAPI (session dependency, role checks, and React API calls)
 - Node.js (backend session validation)
 - Python (backend session validation)
 
@@ -693,6 +695,8 @@ skills/
 │       ├── kotlin.md - Kotlin / Android patterns
 │       ├── swift.md - Swift / iOS patterns
 │       ├── react-native.md - React Native / Expo patterns
+│       ├── express.md - Express login page and middleware
+│       ├── fastapi.md - FastAPI dependencies
 │       └── backend.md - Node.js/Python validation
 ├── auth0-to-descope/
 │   ├── SKILL.md - Three-phase migration workflow (MCP check, plan, execution)

@@ -1,5 +1,7 @@
 # Backend Session Validation
 
+For Express, use `express.md`. For FastAPI, use `fastapi.md`.
+
 Always validate sessions server-side. NEVER trust client-side auth alone.
 
 ## Node.js
@@ -22,7 +24,9 @@ async function validateRequest(req: Request) {
   if (!token) return null;
   
   try {
-    const authInfo = await descope.validateSession(token);
+    const authInfo = await descope.validateSession(token, {
+      audience: process.env.DESCOPE_PROJECT_ID,
+    });
     return authInfo; // Contains user info, permissions, etc.
   } catch {
     return null;
@@ -48,7 +52,9 @@ descope = DescopeClient(project_id=os.environ["DESCOPE_PROJECT_ID"])
 
 def validate_session(token: str):
     try:
-        jwt_response = descope.validate_session(token)
+        jwt_response = descope.validate_session(
+            token, audience=os.environ["DESCOPE_PROJECT_ID"]
+        )
         return jwt_response  # Contains user info
     except Exception:
         return None
@@ -56,6 +62,7 @@ def validate_session(token: str):
 
 ## DO NOT
 
+- DO NOT leave out `audience`. By default, a session token's `aud` claim is your project ID
 - DO NOT decode JWTs manually with `jsonwebtoken` or `PyJWT`
 - DO NOT skip validation on "internal" endpoints
 - DO NOT cache validation results for too long (tokens expire)
