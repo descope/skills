@@ -60,7 +60,7 @@ For roles that belong to a tenant, use `validate_tenant_roles(session, tenant_id
 
 `audience` needs an `aud` claim in the session token. Newer projects put the project ID there through the default JWT Template. Projects without that template issue session tokens with no `aud`, and then this check rejects every signed-in user with a `401`.
 
-Before you finish, decode the payload of a real session token to inspect it (for debugging only). If `aud` is missing, ask the user to choose: add `aud` with the project ID in a [JWT Template](https://docs.descope.com/management/token/jwt-templates), or leave out `audience`. The SDK still validates the signature, issuer, and expiration without it.
+Before you finish, decode the payload of a real session token to inspect it (for debugging only). If `aud` is missing, tell the user to add `aud` with the project ID in a [JWT Template](https://docs.descope.com/management/token/jwt-templates), and keep `audience` in the code. Without `audience`, the API can also accept tokens that the project issued for other services, so leave it out only if the user accepts that risk.
 
 ## 2. Protect the Endpoints
 
@@ -124,7 +124,7 @@ export async function apiFetch(path, options = {}) {
 ## DO NOT
 
 - DO NOT decode tokens with `PyJWT` or `python-jose`
-- DO NOT leave out `audience` when session tokens have an `aud` claim
+- DO NOT remove `audience` to fix a `401`. Add the missing `aud` claim instead
 - DO NOT catch only `AuthException` around `validate_session`, because a wrong audience or a bad signature then returns a `500`
 - DO NOT put a role check inside that `try` block, because that turns a `403` into a `401`
 - DO NOT set `allow_origins=["*"]` in production
