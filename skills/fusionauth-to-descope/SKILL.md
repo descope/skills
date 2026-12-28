@@ -1363,8 +1363,8 @@ Search all `.md` files for FusionAuth references. At minimum, update:
 `kickstart.json` and FusionAuth Terraform (`FusionAuth/fusionauth` provider) describe the
 configuration being migrated. Use them as the inventory for Console setup, then retire them. If the
 team wants configuration as code going forward, the
-[Descope Terraform provider](https://registry.terraform.io/providers/descope/descope) is the
-replacement (see the `descope-terraform` skill). Leaving FusionAuth Terraform in place means the next
+[Descope Terraform provider](https://registry.terraform.io/providers/descope/descope/latest/docs) is
+the replacement. Leaving FusionAuth Terraform in place means the next
 `terraform apply` recreates what the migration retired.
 
 ### Themes and email templates

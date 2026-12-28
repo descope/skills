@@ -77,37 +77,6 @@ Framework- and vendor-agnostic static review that enumerates every route/endpoin
 </details>
 
 <details>
-<summary><b>descope-terraform</b> — Manage Descope projects as infrastructure-as-code</summary>
-
-Manage Descope projects as infrastructure-as-code using the official [Terraform provider](https://registry.terraform.io/providers/descope/descope/latest/docs). Generates valid HCL configurations for authentication methods, RBAC, connectors, and project settings.
-
-**Use when:**
-- "Set up Terraform for my Descope project"
-- "Manage Descope authentication config as code"
-- "Create roles and permissions with Terraform"
-- "Add connectors to my Descope Terraform config"
-- "Deploy Descope project settings across environments"
-
-**Resources managed:**
-- `descope_project` - Full project configuration (auth methods, RBAC, connectors, flows, settings)
-- `descope_management_key` - Management keys with RBAC scoping
-- `descope_descoper` - Console user accounts with role assignments
-
-**Covers:**
-- Provider setup and management key configuration
-- Authentication methods (OTP, Magic Link, Passkeys, OAuth, SSO, Password, TOTP)
-- Authorization (roles and permissions)
-- 60+ connector types (email, SMS, HTTP, observability, fraud detection, CRM, etc.)
-- Project settings, applications (OIDC/SAML), flows, JWT templates, and custom attributes
-
-**Requirements:**
-- Terraform CLI installed
-- Paid Descope License (Pro +)
-- Management Key from [Company Settings](https://app.descope.com/company)
-
-</details>
-
-<details>
 <summary><b>auth0-to-descope</b> — Migrate applications from Auth0 to Descope</summary>
 
 Guides self-service migrations from Auth0 to Descope across any language or framework. Analyzes auth touchpoints, produces a reviewed `MIGRATION-PLAN.md`, then executes the migration. Uses the Descope Docs MCP when available to verify SDK method names and option shapes.
@@ -585,23 +554,6 @@ How do our Cognito Lambda triggers and cognito:groups map to Descope?
 </details>
 
 <details>
-<summary><b>descope-terraform examples</b></summary>
-
-```
-Set up Terraform to manage my Descope project
-```
-
-```
-Create a Descope project with password auth and RBAC using Terraform
-```
-
-```
-Add an HTTP connector and S3 audit logging to my Descope Terraform config
-```
-
-</details>
-
-<details>
 <summary><b>descope-byos-builder examples</b></summary>
 
 ```
@@ -731,12 +683,6 @@ skills/
 │       ├── flows-widgets-console.md - Cognito→Descope lingo map, Lambda trigger mapping, console-vs-code
 │       ├── detection-patterns.md - Codebase search patterns for Cognito usage
 │       └── migration-plan-template.md - Structure for the generated migration-plan.md
-├── descope-terraform/
-│   ├── SKILL.md - Provider setup, common configurations, and guardrails
-│   └── references/
-│       ├── project-resource.md - Full descope_project schema
-│       ├── other-resources.md - descope_management_key and descope_descoper schemas
-│       └── connectors.md - All 60+ supported connector types
 ├── auth-review/
 │   ├── SKILL.md - Four-phase workflow, severity scale, guardrails
 │   └── references/
@@ -763,7 +709,7 @@ skills/
 1. **Create a free account** on our [Sign Up page](https://www.descope.com/sign-up)
 2. **Get your Project ID**: connect the [Descope MCP Server](https://docs.descope.com/mcp/mcp-server) (`https://mcp.descope.com`) and your agent can pick or create a project for you, or copy it from [Settings → Project](https://app.descope.com/settings/project)
 3. **Install the skills** via `npx skills add descope/skills` or the `/plugin` command in Claude Code
-4. **Ask your AI agent** to integrate Descope authentication or set up Terraform
+4. **Ask your AI agent** to integrate Descope authentication
 
 ## Documentation
 
