@@ -320,3 +320,6 @@ hidden ones are filled from context and replace any row of that name.
   without one, the flow fails when the user triggers it.
 - An input with a built-in name (`email`, `phone`, name fields) keeps it and is read as `form.<name>`. A custom
   input is named `form.<key>` and read as `form.<key>`; a bare custom name reads empty.
+- Never name a custom input with a key a built-in input owns (`form.email`, `form.phone`, `form.firstName`), or
+  with a dot after the prefix (`form.address.city`): the flow reads that key from somewhere else, so the typed
+  value is lost. Use the built-in input, or a different `form.<key>`.
