@@ -96,7 +96,7 @@ The framework references show the exact code. Follow them.
 
 ## DO NOT (Security Guardrails)
 
-- DO NOT parse JWTs manually - always use SDK's `validateSession()`
+- DO NOT parse JWTs manually in app code - always use SDK's `validateSession()`
 - DO NOT store tokens in localStorage (web), plain SharedPreferences (Android), UserDefaults (iOS), or AsyncStorage (React Native) - SDK handles this securely
 - DO NOT invent flow IDs - only use IDs from the table above, unless the user or task gives you a specific flow ID
 - DO NOT skip server-side validation - always validate on backend

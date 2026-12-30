@@ -131,7 +131,15 @@ For roles that belong to a tenant, use `validateTenantRoles(req.auth, tenantId, 
 
 `audience` needs an `aud` claim in the session token. Newer projects put the project ID there through the default JWT Template. Projects without that template issue session tokens with no `aud`, and then this check rejects every signed-in user with a `401`.
 
-Before you finish, decode the payload of a real session token to inspect it (for debugging only). If `aud` is missing, tell the user to add `aud` with the project ID in a [JWT Template](https://docs.descope.com/management/token/jwt-templates), and keep `audience` in the code. Without `audience`, the API can also accept tokens that the project issued for other services, so leave it out only if the user accepts that risk.
+Before you finish, check the `aud` claim of a real session token on the local machine. A session token is a live credential, so do not paste it into an online decoder, print it, or commit it. Ask the user to set it as the `TOKEN` environment variable, then run this command, which prints only the `aud` claim:
+
+```bash
+node -e "console.log(JSON.parse(Buffer.from(process.env.TOKEN.split('.')[1], 'base64url')).aud)"
+```
+
+This check is for debugging only. App code must always validate tokens with the SDK.
+
+If the command prints `undefined`, `aud` is missing. Tell the user to add `aud` with the project ID in a [JWT Template](https://docs.descope.com/management/token/jwt-templates), and keep `audience` in the code. Without `audience`, the API can also accept tokens that the project issued for other services, so leave it out only if the user accepts that risk.
 
 ## 4. Protect the Routes
 
