@@ -79,6 +79,19 @@ received. A session token from a Descope Flow login and a token from a token exc
 carry no consent, so the fetch rejects them. No `outbound.token.fetch` scope is needed:
 policies and the Resource-to-Connection scope mapping decide what comes back.
 
+When the Descope MCP Server is connected, do steps 1, 2, 3 and 5 through it instead of
+sending the user to the Console. Get the user's approval before each change:
+
+| Step | Tool | Operation |
+|---|---|---|
+| 1. Connection | `connect_write` | `CreateOutboundAppByTemplate` or `CreateOutboundApp` |
+| 2. Resource | `connect_write` | `CreateResource`, with the scope mapping in `connectionsScopes` |
+| 3. Inbound App | `connect_write` | `CreateThirdPartyApp` |
+| 5. Policy | `access_control_write` | `CreatePolicyRule` |
+
+Call `list_operations` with the `operationId` to get the parameters. Never ask the user
+to paste the provider's client secret into the chat. Have them enter it in the Console.
+
 Setup:
 
 1. [Create the Connection](https://docs.descope.com/agentic-identity-hub/core-components/connections/create-connections) (e.g. `google-drive`) in Agentic Identity Hub → Connections,
