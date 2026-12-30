@@ -362,6 +362,7 @@ To add claims, put them in the project's user JWT template:
 
 ```json
 {
+  "aud": "<project-id>",
   "email": "{{user.email}}",
   "plan": "{{user.customAttributes.plan}}"
 }
@@ -371,7 +372,9 @@ With the Descope MCP Server connected, check `readProjectSettings` first. If a u
 template is already selected, add the claims to it (`LoadJwtTemplate`,
 `ValidateJwtTemplate`, `UpdateJwtTemplate`) rather than replacing it. Otherwise apply
 the `default-user-jwt` library entry with `applyJwtTemplate` and select it with
-`updateProjectSettings` (`userTemplateId`). The claims appear after the user's next
+`updateProjectSettings` (`userTemplateId`). That entry sets only `email`, so add `aud`
+to it too. Keep any `aud` that a template already has, because backends that pass
+`audience` reject every session without it. The claims appear after the user's next
 sign-in or session refresh.
 
 ```typescript
@@ -404,3 +407,16 @@ policies, so:
   server-only files.
 - Create a dedicated key with only the roles that job needs.
 - Don't add it to a new app's `.env` by default. Add it when a feature needs it.
+
+### When a Management Key is wrong
+
+Stop and use the user's own session instead if the code needs to:
+
+- Read the signed-in user's own email, name or custom attributes. Use `useUser()` or
+  a JWT template claim.
+- Check the caller's roles or permissions. They are claims in the validated session.
+- Let users edit their own profile, or let tenant admins manage their own tenant. Use
+  the [User Profile widget](https://docs.descope.com/widgets/users) or the
+  [admin widgets](https://docs.descope.com/widgets/admins).
+- Fetch a third-party token for a request that user made. Use the user's access token,
+  as shown in [backend.md](backend.md).
