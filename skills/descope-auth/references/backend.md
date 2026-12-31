@@ -110,8 +110,25 @@ Setup:
    and agents before you create one. Then add two Allow rules:
    - **User access (user consent)** for your API's Resource and its scopes, so the user
      can sign in through the Inbound App.
-   - **Delegated access (token exchange)** for the Connection, so your API can fetch the
-     token.
+   - A **Connection** rule for your Connection and its scopes, so your API can connect the
+     user and fetch the token. In the Console, choose the Connection as the target.
+
+   `CreatePolicyRule` takes these values. The Connection rule needs
+   `fetch_outbound_token`. An `exchange_token` rule (token exchange) doesn't cover it, and
+   both the connect and fetch calls return `403` with `E113301`.
+
+   | Field | User access rule | Connection rule |
+   |---|---|---|
+   | `ruleFamily` | `resource_access` | `outbound_access` |
+   | `actionKinds` | `["user_access"]` | `["fetch_outbound_token"]` |
+   | `effect` | `permit` | `permit` |
+   | `enabled` | `true` | `true` |
+   | `principalType` | `client` | `client` |
+   | `principalSelector` | `["<Inbound App ID>"]` | `["<Inbound App ID>"]` |
+   | `resourceTargets` | `[{"type": "api", "ids": ["<Resource ID>"]}]` | `[{"type": "outbound_app", "ids": ["google-drive"]}]` |
+   | `grants` | `[{"scopes": ["<Resource scope>"]}]` | `[{"scopes": ["<Connection scope>"]}]` |
+
+   The Inbound App ID starts with `TPA`. It is not the client ID.
 5. Let each user connect the service once. The user has an Inbound App access token, not
    a client SDK session, so don't call `sdk.outbound.connect` here. Your backend
    [requests the connect URL](https://docs.descope.com/agentic-identity-hub/core-components/connections/storing-connections)
