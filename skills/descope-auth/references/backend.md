@@ -79,7 +79,7 @@ received. A session token from a Descope Flow login and a token from a token exc
 carry no consent, so the fetch rejects them. No `outbound.token.fetch` scope is needed:
 policies and the Resource-to-Connection scope mapping decide what comes back.
 
-When the Descope MCP Server is connected, do steps 1, 2, 3 and 5 through it instead of
+When the Descope MCP Server is connected, do steps 1 to 4 through it instead of
 sending the user to the Console. Get the user's approval before each change:
 
 | Step | Tool | Operation |
@@ -87,7 +87,8 @@ sending the user to the Console. Get the user's approval before each change:
 | 1. Connection | `connect_write` | `CreateOutboundAppByTemplate` or `CreateOutboundApp` |
 | 2. Resource | `connect_write` | `CreateResource`, with the scope mapping in `connectionsScopes` |
 | 3. Inbound App | `connect_write` | `CreateThirdPartyApp` |
-| 5. Policy | `access_control_write` | `CreatePolicyRule` |
+| 4. Existing policies | `access_control_read` | `SearchPolicyRules` and `LoadPolicyRuleSettings` |
+| 4. New policies | `access_control_write` | `CreatePolicyRule`, once for each rule |
 
 Call `list_operations` with the `operationId` to get the parameters. Never ask the user
 to paste the provider's client secret into the chat. Have them enter it in the Console.
@@ -102,17 +103,56 @@ Setup:
 3. [Create an Inbound App](https://docs.descope.com/identity-federation/inbound-apps/creating-inbound-apps) for your frontend. The user signs in through it with the
    authorization code flow and PKCE, requesting your API as the `resource`, and
    consents once. The resulting access token has your API in `aud`.
-4. Users connect the service once (`sdk.outbound.connect('google-drive', ...)` or the
-   connect action in a Flow).
-5. [Add a policy](https://docs.descope.com/agentic-identity-hub/policies) with the **Delegated access (token exchange)** grant type that targets
-   the Connection. Without it the fetch is denied.
+4. Allow both requests with [policies](https://docs.descope.com/agentic-identity-hub/policies). **Check the
+   existing rules first.** Creating a project's first rule sets its Default rule to
+   **Block All**, which denies every app and agent request that no rule allows. If the
+   project has no rules yet, warn the user and agree on rules for their existing apps
+   and agents before you create one. Then add two Allow rules:
+   - **User access (user consent)** for your API's Resource and its scopes, so the user
+     can sign in through the Inbound App.
+   - **Delegated access (token exchange)** for the Connection, so your API can fetch the
+     token.
+5. Let each user connect the service once. The user has an Inbound App access token, not
+   a client SDK session, so don't call `sdk.outbound.connect` here. Your backend
+   [requests the connect URL](https://docs.descope.com/agentic-identity-hub/core-components/connections/storing-connections)
+   with that access token, and the frontend sends the user to it.
+
+The connect route validates the access token for your API's audience, then returns the URL:
+
+```typescript
+const API_AUDIENCE = process.env.API_RESOURCE_URL!; // your Resource's identifier
+
+app.post('/drive/connect', async (req, res) => {
+  const accessToken = req.headers.authorization?.replace('Bearer ', '');
+  if (!accessToken) return res.status(401).json({ error: 'Unauthorized' });
+
+  try {
+    await descope.validateSession(accessToken, { audience: API_AUDIENCE });
+  } catch {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  const resp = await fetch('https://api.descope.com/v1/mgmt/outbound/app/connect', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${process.env.DESCOPE_PROJECT_ID}:${accessToken}`,
+    },
+    body: JSON.stringify({
+      appId: 'google-drive',
+      options: { redirectUrl: process.env.CONNECT_REDIRECT_URL }, // a fixed page in your app
+    }),
+  });
+  if (!resp.ok) return res.status(502).json({ error: 'Could not start the connection' });
+  const { url } = await resp.json();
+  return res.json({ url }); // frontend: window.location.assign(url)
+});
+```
 
 At request time, validate the access token for your API's audience, then
 [fetch the Connection token](https://docs.descope.com/agentic-identity-hub/core-components/connections/fetching-connection-tokens) with it:
 
 ```typescript
-const API_AUDIENCE = process.env.API_RESOURCE_URL!; // your Resource's identifier
-
 app.get('/drive/files', async (req, res) => {
   const accessToken = req.headers.authorization?.replace('Bearer ', '');
   if (!accessToken) return res.status(401).json({ error: 'Unauthorized' });
